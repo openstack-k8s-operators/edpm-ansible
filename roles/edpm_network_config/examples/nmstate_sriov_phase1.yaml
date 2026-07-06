@@ -1,0 +1,20 @@
+---
+# Phase 1: create SR-IOV VFs on the PF (total-vfs only).
+#
+# Per-VF settings (trust, spoof-check, MAC, etc.) belong in phase 2 — they cannot
+# be applied reliably in the same pass as initial VF creation.
+#
+# Derived by the role from edpm_network_config_template (nmstate tool path)
+# when ethernet.sr-iov.total-vfs is set. Operators do not need to supply this
+# file. Full template: examples/nmstate_sriov_phase2.yaml.
+#
+# See https://nmstate.io/devel/yaml_api.html (Ethernet interface, SR-IOV).
+interfaces:
+  - name: eno12399np0
+    type: ethernet
+    state: up
+    mtu: 1500
+    ethernet:
+      sr-iov:
+        drivers-autoprobe: true
+        total-vfs: 2
