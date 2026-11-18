@@ -3,6 +3,15 @@
 # Returns a fixed PCI BDF for --query-gpu=pci.bus_id
 # Returns a fixed MIG layout for mig -lgi
 # Always succeeds
+if test -e /run/edpm-molecule-mig-mutations && echo "$*" | grep -qE '(^| )(-mig|-cgi|-dgi|-dci)( |$)'; then
+    printf '%s\n' "$*" >> /run/edpm-molecule-mig-mutations
+fi
+if echo "$*" | grep -q -- '--query-compute-apps=pid'; then
+    if test -f /run/edpm-molecule-mig-busy; then
+        cat /run/edpm-molecule-mig-busy
+    fi
+    exit 0
+fi
 if echo "$*" | grep -q 'pci.bus_id' && echo "$*" | grep -q 'query-gpu'; then
     echo '00000000:07:00.0'
 fi

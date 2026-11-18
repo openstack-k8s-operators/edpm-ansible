@@ -1,5 +1,11 @@
 ---
 
+- name: Require a mutable host before rebuilding initramfs
+  ansible.builtin.assert:
+    that:
+      - not (ansible_local | default({})).bootc | default(false) | bool
+    fail_msg: Rebuild the bootc image to change its initramfs.
+
 - name: Check if grub2-mkconfig has --update-bls-cmdline option
   ansible.builtin.shell:
     cmd: grub2-mkconfig --help | grep '\-\-update-bls-cmdline'

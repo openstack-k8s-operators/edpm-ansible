@@ -1,0 +1,34 @@
+---
+- name: Inspect accelerator module loading policy without loading modules
+  become: true
+  ansible.builtin.script:
+    cmd: "module_policy.py --spec-json {{ _edpm_accel_drivers_policy_spec | to_json | quote }}"
+    executable: /usr/bin/python3
+  register: _edpm_accel_drivers_policy_result
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require a completed module policy inspection
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_policy_result.rc in [0, 1]
+      - _edpm_accel_drivers_policy_result.stdout | default('') is match('^\s*\{')
+    fail_msg: >-
+      Module policy inspection did not return evidence. Check host python3,
+      kmod and lsinitrd availability before retrying.
+
+- name: Decode accelerator module policy evidence
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_module_policy: "{{ _edpm_accel_drivers_policy_result.stdout | from_json }}"
+
+- name: Require module policy to match the declared driver use
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_policy_result.rc == 0
+      - _edpm_accel_drivers_module_policy.errors | length == 0
+    fail_msg: >-
+      {{ _edpm_accel_drivers_module_policy.errors | join('; ') }}.
+      {{ _edpm_accel_drivers_module_policy.hint | default(
+         'Align denylist_modules with edpm_kernel_args and reboot: module_blacklist=<modules> avoids baking blacklist files;'
+          ~ ' rd.driver.blacklist plus modprobe.blacklist only prevent autoload.') }}

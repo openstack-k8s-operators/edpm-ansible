@@ -2,7 +2,9 @@
 - name: Collect GPU BDFs
   become: true
   ansible.builtin.shell:
-    cmd: set -o pipefail && nvidia-smi -i {{ idx }} --query-gpu=pci.bus_id --format=csv,noheader,nounits | cut -c 5-
+    cmd: >-
+      set -o pipefail && {{ _edpm_accel_drivers_runtime_prefix | default('') }}
+      nvidia-smi -i {{ idx }} --query-gpu=pci.bus_id --format=csv,noheader,nounits | cut -c 5-
   loop: "{{ range(0, _edpm_accel_drivers_config.features.nvidia_mig.geometries | length) | list }}"
   loop_control:
     loop_var: idx
@@ -29,7 +31,9 @@
 - name: Enable (if missing) VFs on devices in geometry list to collect the 1st VF PCI address
   become: true
   ansible.builtin.shell:
-    cmd: /usr/lib/nvidia/sriov-manage -e {{ _edpm_accel_drivers_nvidia_sriov_bdfs[idx] }}
+    cmd: >-
+      {{ _edpm_accel_drivers_runtime_prefix | default('') }}
+      /usr/lib/nvidia/sriov-manage -e {{ _edpm_accel_drivers_nvidia_sriov_bdfs[idx] }}
   loop: "{{ range(0, _edpm_accel_drivers_config.features.nvidia_mig.geometries | length) | list }}"
   loop_control:
     loop_var: idx

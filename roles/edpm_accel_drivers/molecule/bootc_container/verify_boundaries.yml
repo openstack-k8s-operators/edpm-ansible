@@ -1,0 +1,281 @@
+---
+- name: Retain the current successful dual-vendor configuration
+  ansible.builtin.set_fact:
+    accel_test_current_config: >-
+      {{ accel_test_config | combine({'vendors': {'nvidia_gpu': {
+           'expected_driver_version': '2.0',
+           'injector': {'image': accel_test_images.updated}}}}, recursive=true) }}
+
+- name: Inspect the unchanged peer after NVIDIA image replacement
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ accel_test_peer }}"]
+  register: accel_test_peer_after_update
+  changed_when: false
+
+- name: Record NVIDIA identity after the explicit lifecycle restart
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ accel_test_name }}"]
+  register: accel_test_boundary_initial_container
+  changed_when: false
+
+- name: Require vendor-specific image replacement
+  ansible.builtin.assert:
+    that:
+      - original.Id == current.Id
+      - original.State.StartedAt == current.State.StartedAt
+      - current.State.Running
+  vars:
+    original: "{{ (accel_test_initial_peer.stdout | from_json) | first }}"
+    current: "{{ (accel_test_peer_after_update.stdout | from_json) | first }}"
+
+- name: Reject the second vendor before changing either live service
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection:
+      override:
+        vendors:
+          amd_gpu:
+            expected_driver_version: '99.0'
+      message: Invalid driver artifact
+
+- name: Observe per-vendor inhibition after a second-vendor failure
+  ansible.builtin.stat:
+    path: "/etc/containers/systemd/edpm_{{ item }}.container.d/99-edpm-accel-failure.conf"
+  loop: ["{{ accel_test_name }}", "{{ accel_test_peer }}"]
+  register: accel_test_vendor_gates
+
+- name: Require only the failed vendor's next boot to be inhibited
+  ansible.builtin.assert:
+    that:
+      - not accel_test_vendor_gates.results[0].stat.exists
+      - accel_test_vendor_gates.results[1].stat.exists
+
+- name: Revalidate both vendors after the failed preflight
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_accel_drivers
+  vars:
+    edpm_accel_drivers: "{{ accel_test_current_config }}"
+
+- name: Reject duplicate primary modules without touching services
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection:
+      override:
+        vendors:
+          amd_gpu: {module: nvidia}
+      message: distinct injector
+
+- name: Reject report failures outside the inhibition handler
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection:
+      override:
+        bootc:
+          report_path: "{{ accel_test_root }}/report.json/invalid.json"
+      message: report.json
+
+- name: Reject missing MIG tools outside the inhibition handler
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection:
+      override:
+        features:
+          nvidia_mig: {manage: true, geometries: []}
+      message: missing from the selected driver supply
+
+- name: Inspect boot inhibition after configuration, reporting and runtime failures
+  ansible.builtin.stat:
+    path: "/etc/containers/systemd/edpm_{{ item }}.container.d/99-edpm-accel-failure.conf"
+  loop: ["{{ accel_test_name }}", "{{ accel_test_peer }}"]
+  register: accel_test_unprotected_gates
+
+- name: Require ordinary failures to preserve both vendors' boot activation
+  ansible.builtin.assert:
+    that: not item.stat.exists
+  loop: "{{ accel_test_unprotected_gates.results }}"
+
+- name: Make only container user space unavailable
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/no-userspace"
+    content: unavailable
+    mode: '0644'
+
+- name: Select compatible host user space automatically
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_accel_drivers
+  vars:
+    edpm_accel_drivers: "{{ accel_test_current_config }}"
+
+- name: Require observed host fallback without a user-space knob
+  ansible.builtin.assert:
+    that: _edpm_accel_drivers_report.injectors.nvidia_gpu.userspace_source == 'host'
+
+- name: Restore container user space
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/controls/no-userspace"
+    state: absent
+
+- name: Make both user-space candidates unavailable
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/{{ item }}"
+    content: unavailable
+    mode: '0644'
+  loop: [no-userspace, no-host-userspace]
+
+- name: Require compatible user space from at least one source
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection:
+      override: {}
+      message: No compatible user space
+
+- name: Restore both compatible candidates
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/controls/{{ item }}"
+    state: absent
+  loop: [no-userspace, no-host-userspace]
+
+- name: Model a daemon-readiness failure with compatible host tools still available
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/no-readiness"
+    content: unavailable
+    mode: '0644'
+
+- name: Refuse to bypass image-owned readiness using host user space
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection:
+      override: {}
+      message: Image-owned daemon readiness failed
+
+- name: Restore image-owned readiness
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/controls/no-readiness"
+    state: absent
+
+- name: Restore and repeat the valid dual-vendor configuration
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_accel_drivers
+  vars:
+    edpm_accel_drivers: "{{ accel_test_current_config }}"
+
+- name: Inspect both live containers after retries
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ item }}"]
+  loop: ["{{ accel_test_name }}", "{{ accel_test_peer }}"]
+  register: accel_test_boundary_containers
+  changed_when: false
+
+- name: Require retries and failures to preserve the running containers
+  ansible.builtin.assert:
+    that:
+      - current.Id == original.Id
+      - current.State.StartedAt == original.State.StartedAt
+      - current.State.Running
+  vars:
+    current: "{{ (item.stdout | from_json) | first }}"
+    original: >-
+      {{ ((accel_test_boundary_initial_container.stdout if item.item == accel_test_name
+           else accel_test_initial_peer.stdout) | from_json) | first }}
+  loop: "{{ accel_test_boundary_containers.results }}"
+
+- name: Read the registry after repeated dual-vendor deployment
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file }}"
+  register: accel_test_boundary_registry
+
+- name: Require both injector names exactly once
+  ansible.builtin.assert:
+    that:
+      - containers | sort == [accel_test_name, accel_test_peer] | sort
+      - _edpm_accel_drivers_report.injectors.nvidia_gpu.userspace_source == 'container'
+      - _edpm_accel_drivers_report.injectors.amd_gpu.contract.module == 'edpm_test_amdgpu'
+  vars:
+    containers: "{{ (accel_test_boundary_registry.content | b64decode | from_yaml).services['accel-drivers'].containers }}"
+
+- name: Stop only the dummy NVIDIA service to exercise a new start job
+  ansible.builtin.systemd:
+    name: "edpm_{{ accel_test_name }}.service"
+    state: stopped
+
+- name: Model conflicting booted policy without changing the actual kernel arguments
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/cmdline"
+    content: module_blacklist=nouveau,nvidia
+    mode: '0644'
+
+- name: Attempt startup with a matching image and conflicting module policy
+  ansible.builtin.command:
+    argv: [systemctl, start, "edpm_{{ accel_test_name }}.service"]
+  register: accel_test_startup_refusal
+  failed_when: false
+  changed_when: false
+
+- name: Inspect the blocked loader container
+  ansible.builtin.command:
+    argv: [podman, container, exists, "{{ accel_test_name }}"]
+  register: accel_test_blocked_container
+  failed_when: false
+  changed_when: false
+
+- name: Require startup policy to reject before running the native loader
+  ansible.builtin.assert:
+    that:
+      - accel_test_startup_refusal.rc != 0
+      - accel_test_blocked_container.rc == 1
+
+- name: Restore booted policy and restart only the fixture service
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/cmdline"
+    content: module_blacklist=nouveau
+    mode: '0644'
+
+- name: Start the matching injector after policy recovery
+  ansible.builtin.systemd:
+    name: "edpm_{{ accel_test_name }}.service"
+    state: started
+
+- name: Inhibit the next boot through an actual vendor validation failure
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection:
+      override:
+        vendors:
+          nvidia_gpu: {expected_driver_version: '99.0'}
+      message: Invalid driver artifact
+
+- name: Stop only the dummy injector before modeling the next boot
+  ansible.builtin.systemd:
+    name: "edpm_{{ accel_test_name }}.service"
+    state: stopped
+
+- name: Model loss of the current-boot exemption
+  ansible.builtin.file:
+    path: "/run/edpm-accel-drivers/edpm_{{ accel_test_name }}.allow"
+    state: absent
+
+- name: Regenerate units to model a fresh boot's manager configuration
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Attempt a start while next-boot inhibition remains in effect
+  ansible.builtin.command:
+    argv: [systemctl, start, "edpm_{{ accel_test_name }}.service"]
+  changed_when: false
+
+- name: Inspect actual inhibited service state
+  ansible.builtin.command:
+    argv: [systemctl, is-active, --quiet, "edpm_{{ accel_test_name }}.service"]
+  register: accel_test_inhibited_service
+  changed_when: false
+  failed_when: false
+
+- name: Require inhibition to prevent a new service activation
+  ansible.builtin.assert:
+    that: accel_test_inhibited_service.rc == 3
+
+- name: Restore activation through successful role validation
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_accel_drivers
+  vars:
+    edpm_accel_drivers: "{{ accel_test_current_config }}"

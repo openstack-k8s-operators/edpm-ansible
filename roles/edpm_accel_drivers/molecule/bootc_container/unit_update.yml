@@ -1,0 +1,72 @@
+---
+- name: Inspect the current fixed-name injector
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ accel_test_name }}"]
+  register: accel_test_update_before
+  changed_when: false
+
+- name: Snapshot the synthetic loaded module without modifying it
+  ansible.builtin.stat:
+    path: "{{ accel_test_root }}/sys/module/nvidia/version"
+  register: accel_test_module_before
+
+- name: Select only the requested unit settings
+  ansible.builtin.set_fact:
+    accel_test_current_config: >-
+      {{ accel_test_current_config | combine({'vendors': {'nvidia_gpu': {
+           'injector': {'before': accel_test_unit_change.before}}}}, recursive=true) }}
+
+- name: Update the unit with the matching driver already loaded
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_accel_drivers
+  vars:
+    edpm_accel_drivers: "{{ accel_test_current_config }}"
+
+- name: Inspect the updated injector and preserved peer
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ item }}"]
+  loop: ["{{ accel_test_name }}", "{{ accel_test_peer }}"]
+  register: accel_test_update_after
+  changed_when: false
+
+- name: Inspect loaded-module evidence after the update
+  ansible.builtin.stat:
+    path: "{{ accel_test_root }}/sys/module/nvidia/version"
+  register: accel_test_module_after
+
+- name: Read service ownership and readiness
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop:
+    - "{{ edpm_container_state_file }}"
+    - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-loaded.json"
+  register: accel_test_update_evidence
+
+- name: Check that content updates create no retirement checkpoint
+  ansible.builtin.stat:
+    path: /var/lib/edpm-config/accel-driver-retirements/nvidia_gpu
+  register: accel_test_update_checkpoint
+
+- name: Require idempotent loaded-driver lifecycle and isolated ownership
+  ansible.builtin.assert:
+    that:
+      - (before.Id != current.Id) == accel_test_unit_change.changed
+      - current.State.Running
+      - current.State.Health.Status == 'healthy'
+      - current.Image == before.Image
+      - peer.Id == original_peer.Id
+      - peer.State.StartedAt == original_peer.State.StartedAt
+      - peer.State.Running
+      - accel_test_module_before.stat.inode == accel_test_module_after.stat.inode
+      - accel_test_module_before.stat.mtime == accel_test_module_after.stat.mtime
+      - not accel_test_update_checkpoint.stat.exists
+      - registry.services['accel-drivers'].containers | sort == [accel_test_name, accel_test_peer] | sort
+      - identity.unit_name == accel_test_name
+      - identity.image_id | regex_replace('^sha256:', '') == current.Image | regex_replace('^sha256:', '')
+  vars:
+    before: "{{ (accel_test_update_before.stdout | from_json) | first }}"
+    current: "{{ (accel_test_update_after.results[0].stdout | from_json) | first }}"
+    peer: "{{ (accel_test_update_after.results[1].stdout | from_json) | first }}"
+    original_peer: "{{ (accel_test_initial_peer.stdout | from_json) | first }}"
+    registry: "{{ accel_test_update_evidence.results[0].content | b64decode | from_yaml }}"
+    identity: "{{ accel_test_update_evidence.results[1].content | b64decode | from_json }}"

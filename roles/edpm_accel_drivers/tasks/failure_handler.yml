@@ -1,0 +1,37 @@
+---
+- name: Preserve the original accelerator deployment failure
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_failure_message: >-
+      {{ ansible_failed_task.name | default('Accelerator deployment') }}:
+      {{ 'Failure details suppressed by no_log'
+         if ((ansible_failed_result._ansible_no_log | default(false) | bool) or
+             (ansible_failed_task.no_log | default(false) | bool))
+         else ansible_failed_result.msg | default('Task failed; see the original result') }}
+    _edpm_accel_drivers_boot_disabled_units: []
+    _edpm_accel_drivers_cleanup_errors: []
+
+- name: Disable only subsequent boots of managed injectors
+  when:
+    - (ansible_local | default({})).bootc | default(false) | bool
+    - not ansible_check_mode
+  block:
+    - name: Disable managed injector boot activation
+      ansible.builtin.include_tasks: failure_cleanup.yml
+  rescue:
+    - name: Preserve cleanup errors without replacing the deployment error
+      ansible.builtin.set_fact:
+        _edpm_accel_drivers_cleanup_errors: >-
+          {{ _edpm_accel_drivers_cleanup_errors +
+             ['Boot cleanup could not complete; inspect the failed cleanup task'] }}
+
+- name: Report the original accelerator failure and boot cleanup outcome
+  ansible.builtin.fail:
+    msg: >-
+      {{ _edpm_accel_drivers_failure_message }}.
+      {% if _edpm_accel_drivers_boot_disabled_units | length > 0 %}
+      Subsequent boot activation disabled for {{ _edpm_accel_drivers_boot_disabled_units | join(', ') }}.
+      Running services are unchanged. Drain affected workloads and perform any required maintenance reboot before retrying.
+      {% endif %}
+      {% if _edpm_accel_drivers_cleanup_errors | length > 0 %}
+      Cleanup errors: {{ _edpm_accel_drivers_cleanup_errors | join('; ') }}.
+      {% endif %}

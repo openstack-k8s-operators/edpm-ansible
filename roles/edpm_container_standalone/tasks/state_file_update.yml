@@ -84,6 +84,10 @@
     - name: Remove service if no containers remain
       when: _edpm_updated_containers | length == 0
       block:
+        - name: Reset the service-removal accumulator
+          ansible.builtin.set_fact:
+            _edpm_filtered_services: {}
+
         - name: Build filtered services dict (exclude empty service)
           ansible.builtin.set_fact:
             _edpm_filtered_services: >-
@@ -122,7 +126,7 @@
                 (_edpm_state_data.services.get(
                   _edpm_state_service_name, {}).get('containers', []) +
                   _edpm_container_names
-                ) if edpm_container_state_append
+                ) | unique(case_sensitive=true) if edpm_container_state_append
                 else _edpm_container_names,
               'updated_at': lookup('pipe', 'date -Iseconds')
             }

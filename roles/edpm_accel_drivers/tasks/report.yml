@@ -1,0 +1,40 @@
+---
+- name: Build the accelerator artifact report
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_report:
+      schema_version: 1
+      driver_supply: "{{ _edpm_accel_drivers_supply }}"
+      kernel: "{{ _edpm_accel_drivers_uname.stdout }}"
+      os_image: >-
+        {{ _edpm_accel_drivers_status.booted.image
+           if _edpm_accel_drivers_bootc else {} }}
+      modules: "{{ _edpm_accel_drivers_validation }}"
+      module_policy:
+        host: "{{ _edpm_accel_drivers_host_module_policy }}"
+        vendors: "{{ _edpm_accel_drivers_injector_policies }}"
+      injectors: "{{ _edpm_accel_drivers_injector_results }}"
+
+      image_mode_native: "{{ _edpm_accel_drivers_supply == 'image' }}"
+      certified: false
+      scope: >-
+        Artifact metadata, module loading policy and service readiness only. Hardware compatibility,
+        signature trust and vendor support certification require separate
+        qualification. An injected driver is outside the OS image digest.
+
+- name: Create the accelerator report directory
+  become: true
+  ansible.builtin.file:
+    path: "{{ _edpm_accel_drivers_config.bootc.report_path | dirname }}"
+    state: directory
+    mode: '0755'
+
+- name: Save the accelerator artifact report
+  become: true
+  ansible.builtin.copy:
+    content: "{{ _edpm_accel_drivers_report | to_nice_json }}\n"
+    dest: "{{ _edpm_accel_drivers_config.bootc.report_path }}"
+    mode: '0644'
+
+- name: Report accelerator validation scope
+  ansible.builtin.debug:
+    var: _edpm_accel_drivers_report

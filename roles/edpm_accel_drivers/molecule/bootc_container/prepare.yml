@@ -1,0 +1,292 @@
+---
+- name: Prepare a disposable delegated driver test host
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Check required preinstalled tools
+      ansible.builtin.shell: command -v {{ item }}
+      loop: [podman, systemctl, rpm, lsinitrd, cpio, python3]
+      changed_when: false
+
+    - name: Inspect the test service before taking ownership
+      ansible.builtin.stat:
+        path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container"
+      register: accel_test_existing_unit
+
+    - name: Require a clean fixture namespace
+      ansible.builtin.assert:
+        that:
+          - not accel_test_existing_unit.stat.exists
+
+    - name: Inspect the synthetic healthcheck fixture namespace
+      ansible.builtin.stat:
+        path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d"
+      register: accel_test_existing_quadlet_dropins
+
+    - name: Require unused Quadlet drop-ins before creating fixtures
+      ansible.builtin.assert:
+        that:
+          - not accel_test_existing_quadlet_dropins.stat.exists
+
+    - name: Check the fixture workspace is unused
+      ansible.builtin.stat:
+        path: "{{ accel_test_root }}"
+      register: accel_test_existing_workspace
+
+    - name: Require a fresh fixture workspace
+      ansible.builtin.assert:
+        that:
+          - not accel_test_existing_workspace.stat.exists
+
+    - name: Inspect all fixture container names before claiming them
+      ansible.builtin.command:
+        argv: [podman, container, exists, "{{ item }}"]
+      loop: "{{ accel_test_units + [accel_test_name ~ '_hold_initial', accel_test_name ~ '_hold_updated', accel_test_name ~ '_hold_peer'] }}"
+      register: accel_test_reserved_containers
+      changed_when: false
+      failed_when: accel_test_reserved_containers.rc not in [0, 1]
+
+    - name: Require unused container names
+      ansible.builtin.assert:
+        that: item.rc == 1
+      loop: "{{ accel_test_reserved_containers.results }}"
+
+    - name: Create the fixture directories
+      ansible.builtin.file:
+        path: "{{ accel_test_root }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: [build, bin, initramfs, python, controls, sys/module, sys/pci/0000:01:00.0, drivers/nvidia]
+
+    - name: Record ownership before deploying any fixtures
+      ansible.builtin.copy:
+        content: edpm_accel_drivers/bootc_container
+        dest: "{{ accel_test_root }}/owner"
+        mode: '0644'
+
+    - name: Copy the dummy image build context
+      ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "{{ accel_test_root }}/build/{{ item }}"
+        mode: '0644'
+      loop: [Containerfile, modinfo, modprobe, driver-entrypoint, driver-ready, nvidia-smi]
+
+    - name: Install the narrowly scoped synthetic sysfs test adapter
+      ansible.builtin.copy:
+        src: files/sitecustomize.py
+        dest: "{{ accel_test_root }}/python/sitecustomize.py"
+        mode: '0644'
+
+    - name: Install the read-only local domain fixture
+      ansible.builtin.copy:
+        src: files/virsh
+        dest: "{{ accel_test_root }}/bin/virsh"
+        mode: '0755'
+
+    - name: Require no existing retirement checkpoints on the disposable host
+      ansible.builtin.stat:
+        path: /var/lib/edpm-config/accel-driver-retirements
+      register: accel_test_existing_retirements
+
+    - name: Preserve existing accelerator maintenance state
+      ansible.builtin.assert:
+        that: not accel_test_existing_retirements.stat.exists
+
+    - name: Configure isolated kernel observations and service fixtures
+      ansible.builtin.include_tasks: prepare_unit.yml
+      loop: "{{ accel_test_units }}"
+      loop_control:
+        loop_var: accel_test_unit
+
+    - name: Record ownership of the initially absent retirement directory
+      ansible.builtin.copy:
+        content: owned
+        dest: "{{ accel_test_root }}/owns-retirements"
+        mode: '0644'
+
+    - name: Select a synthetic kernel tree without replacing the host initramfs
+      ansible.builtin.set_fact:
+        accel_test_kernel:
+          stdout: "{{ accel_test_kernel_release }}"
+
+    - name: Supply the synthetic kernel release to role commands
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/bin/uname"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          test "$*" = '-r' || exit 1
+          printf '%s\n' '{{ accel_test_kernel_release }}'
+
+    - name: Build two immutable dummy image versions
+      ansible.builtin.command:
+        argv:
+          - podman
+          - build
+          - --build-arg
+          - "KERNEL_RELEASE={{ accel_test_kernel.stdout }}"
+          - --build-arg
+          - "DRIVER_VERSION={{ item.version }}"
+          - --build-arg
+          - "MODULE={{ item.module }}"
+          - --build-arg
+          - "USERSPACE_CHECK={{ item.probe | to_json }}"
+          - --iidfile
+          - "{{ accel_test_root }}/image-{{ item.key }}"
+          - "{{ accel_test_root }}/build"
+      loop:
+        - {key: initial, version: '1.0', module: nvidia, probe: []}
+        - {key: updated, version: '2.0', module: nvidia, probe: []}
+        - key: peer
+          version: '1.0'
+          module: edpm_test_amdgpu
+          probe: [/usr/bin/test, -s, /run/edpm-driver-ready]
+      changed_when: true
+
+    - name: Read built image IDs
+      ansible.builtin.slurp:
+        src: "{{ accel_test_root }}/image-{{ item }}"
+      loop: [initial, updated, peer]
+      register: accel_test_built_images
+
+    - name: Record image IDs for separate Molecule phases
+      ansible.builtin.copy:
+        content: >-
+          {{ {'accel_test_images': {
+              'initial': accel_test_built_images.results[0].content | b64decode | trim,
+              'updated': accel_test_built_images.results[1].content | b64decode | trim,
+              'peer': accel_test_built_images.results[2].content | b64decode | trim}}
+             | to_nice_yaml }}
+        dest: "{{ accel_test_root }}/images.yml"
+        mode: '0644'
+
+    - name: Provide a read-only bootc status fixture
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/bin/bootc"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          test "$*" = 'status --json' || exit 1
+          printf '%s\n' '{"status":{"staged":null,"booted":{"image":{"image":{"image":"localhost/edpm-bootc-test"},"imageDigest":"sha256:{{ 'a' * 64 }}"}}}}'
+
+    - name: Provide a host-independent prebuilt-driver policy fixture
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/bin/rpm"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          if [ "$1" = '-q' ] && [ "$2" = '--qf' ] && [ "$4" = 'dkms' ] && [ "$5" = 'akmods' ]; then
+              printf '%s\n' 'package dkms is not installed' >&2
+              printf '%s\n' 'package akmods is not installed' >&2
+              exit 1
+          fi
+          exec /usr/bin/rpm "$@"
+
+    - name: Provide a read-only module policy fixture
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/bin/modprobe"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          test "$*" = '--showconfig' || exit 1
+          printf 'blacklist nouveau\n'
+
+    - name: Protect fixture images from cleanup-role image pruning
+      ansible.builtin.command:
+        argv: [podman, create, --name, "{{ accel_test_name }}_hold_{{ item.item }}", "{{ item.content | b64decode | trim }}"]
+      loop: "{{ accel_test_built_images.results }}"
+      changed_when: true
+
+    - name: Create persistent synthetic GPU evidence
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/{{ item.path }}"
+        content: "{{ item.content }}"
+        mode: '0644'
+      loop:
+        - {path: sys/pci/0000:01:00.0/vendor, content: '0x10de'}
+        - {path: sys/pci/0000:01:00.0/class, content: '0x030000'}
+        - {path: sys/pci/0000:01:00.0/driver_override, content: '(null)'}
+        - {path: boot-id, content: fixture-boot-1}
+        - {path: cmdline, content: 'module_blacklist=nouveau'}
+        - {path: controls/pids, content: ''}
+        - {path: controls/domains, content: ''}
+        - path: controls/domain.xml
+          content: '<domain type="kvm" id="1"><uuid>11111111-1111-4111-8111-111111111111</uuid><name>gpu-guest</name><devices><hostdev type="pci"><source><address domain="0x0000" bus="0x01" slot="0x00" function="0x0"/></source></hostdev></devices></domain>'
+        - path: controls/profile.xml
+          content: '<nvidia_smi_log><attached_gpus>1</attached_gpus><gpu><pci><pci_bus_id>0000:01:00.0</pci_bus_id></pci><gpu_virtualization_mode><virtualization_mode>None</virtualization_mode><host_vgpu_mode>None</host_vgpu_mode></gpu_virtualization_mode><processes></processes></gpu></nvidia_smi_log>'
+
+    - name: Bind only synthetic PCI paths to the synthetic native module
+      ansible.builtin.file:
+        src: "{{ accel_test_root }}/{{ item.src }}"
+        dest: "{{ accel_test_root }}/{{ item.dest }}"
+        state: link
+        force: true
+      loop:
+        - {src: drivers/nvidia, dest: sys/pci/0000:01:00.0/driver}
+        - {src: sys/module/nvidia, dest: drivers/nvidia/module}
+
+    - name: Provide controlled host user-space fallback
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/bin/nvidia-smi"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          test ! -e '{{ accel_test_root }}/controls/no-host-userspace' || exit 1
+          case "$*" in
+            '--query-gpu=driver_version --format=csv,noheader') cat '{{ accel_test_root }}/sys/module/nvidia/version' ;;
+            '-q -x') cat '{{ accel_test_root }}/controls/profile.xml' ;;
+            '--query-compute-apps=pid --format=csv,noheader') cat '{{ accel_test_root }}/controls/pids' ;;
+            *) exit 2 ;;
+          esac
+
+    - name: Inspect the host initramfs before creating a missing fixture
+      ansible.builtin.stat:
+        path: "/usr/lib/modules/{{ accel_test_kernel.stdout }}/initramfs.img"
+      register: accel_test_original_initramfs
+
+    - name: Ensure the synthetic booted-kernel fixture tree exists
+      ansible.builtin.file:
+        path: "/usr/lib/modules/{{ accel_test_kernel.stdout }}"
+        state: directory
+        mode: '0755'
+
+    - name: Save fixture cleanup ownership
+      ansible.builtin.copy:
+        content: >-
+          {{ {'accel_test_created_initramfs': not accel_test_original_initramfs.stat.exists,
+              'accel_test_initramfs': '/usr/lib/modules/' ~ accel_test_kernel.stdout ~ '/initramfs.img'}
+             | to_nice_yaml }}
+        dest: "{{ accel_test_root }}/ownership.yml"
+        mode: '0644'
+
+    - name: Create a missing initramfs fixture without replacing host content
+      when: not accel_test_original_initramfs.stat.exists
+      block:
+        - name: Build a minimal cpio archive
+          ansible.builtin.shell:
+            cmd: set -o pipefail && printf '.\n' | cpio -o -H newc > ../initramfs.img
+            chdir: "{{ accel_test_root }}/initramfs"
+            executable: /bin/bash
+          changed_when: true
+
+        - name: Install only the missing fixture archive
+          ansible.builtin.copy:
+            src: "{{ accel_test_root }}/initramfs.img"
+            dest: "/usr/lib/modules/{{ accel_test_kernel.stdout }}/initramfs.img"
+            remote_src: true
+            force: false
+            mode: '0644'
+
+    - name: Snapshot the live kernel command line
+      ansible.builtin.slurp:
+        src: /proc/cmdline
+      register: accel_test_cmdline
+
+    - name: Save the original kernel command line
+      ansible.builtin.copy:
+        content: "{{ accel_test_cmdline.content | b64decode }}"
+        dest: "{{ accel_test_root }}/original-cmdline"
+        mode: '0644'

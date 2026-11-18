@@ -1,0 +1,22 @@
+---
+dependency:
+  name: galaxy
+  enabled: false
+driver:
+  name: delegated
+  options:
+    managed: false
+    ansible_connection_options:
+      ansible_connection: local
+platforms:
+  - name: accel-driver-test
+provisioner:
+  name: ansible
+verifier:
+  name: ansible
+scenario:
+  test_sequence:
+    - prepare
+    - converge
+    - verify
+    - cleanup

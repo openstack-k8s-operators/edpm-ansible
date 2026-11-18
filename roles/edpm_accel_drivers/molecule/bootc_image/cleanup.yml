@@ -1,0 +1,39 @@
+---
+- name: Remove only the baked-image scenario artifacts
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files: [vars.yml]
+  tasks:
+    - name: Inspect fixture ownership
+      ansible.builtin.stat:
+        path: "{{ accel_test_root }}/owner"
+      register: accel_image_owner
+
+    - name: Skip unowned cleanup
+      ansible.builtin.meta: end_host
+      when: not accel_image_owner.stat.exists
+
+    - name: Read fixture ownership before removing artifacts
+      ansible.builtin.slurp:
+        src: "{{ accel_test_root }}/owner"
+      register: accel_image_owner_content
+
+    - name: Require the baked-image fixture ownership marker
+      ansible.builtin.assert:
+        that: accel_image_owner_content.content | b64decode == 'edpm_accel_drivers/bootc_image'
+
+    - name: Uninstall the inert module RPM
+      ansible.builtin.command:
+        argv: [rpm, -e, edpm-molecule-prebuilt-driver]
+      register: accel_image_removed_rpm
+      failed_when: accel_image_removed_rpm.rc not in [0, 1]
+      changed_when: accel_image_removed_rpm.rc == 0
+
+    - name: Remove the owned kernel tree and fixture workspace
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/usr/lib/modules/{{ accel_test_kernel_release }}"
+        - "{{ accel_test_root }}"
