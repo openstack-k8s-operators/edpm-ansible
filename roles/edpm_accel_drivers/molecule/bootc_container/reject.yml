@@ -1,0 +1,26 @@
+---
+- name: Reset the expected failure result
+  ansible.builtin.set_fact:
+    accel_test_rejected: false
+
+- name: Exercise the rejected driver configuration
+  block:
+    - name: Apply invalid configuration
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+      vars:
+        edpm_accel_drivers: >-
+          {{ accel_test_config | combine(accel_test_rejection.override, recursive=true) }}
+  rescue:
+    - name: Require the intended preflight failure
+      ansible.builtin.assert:
+        that:
+          - accel_test_rejection.message in ansible_failed_result.msg
+    - name: Record the expected failure
+      ansible.builtin.set_fact:
+        accel_test_rejected: true
+
+- name: Require rejection rather than accidental success
+  ansible.builtin.assert:
+    that:
+      - accel_test_rejected | bool

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+kernel=$(cat /driver-kernel)
+field=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -b) [ "$2" = /opt ]; shift 2 ;;
+        -k) [ "$2" = "$kernel" ]; shift 2 ;;
+        -F) field=$2; shift 2 ;;
+        nvidia) shift ;;
+        *) exit 1 ;;
+    esac
+done
+case "$field" in
+    filename) printf '/opt/lib/modules/%s/extra/nvidia.ko\n' "$kernel" ;;
+    version) cat /driver-version ;;
+    vermagic) printf '%s SMP\n' "$kernel" ;;
+    sig_key) printf 'dummy-test-signature\n' ;;
+    depends) printf '\n' ;;
+    *) exit 1 ;;
+esac

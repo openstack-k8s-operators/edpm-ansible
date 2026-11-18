@@ -1,0 +1,20 @@
+---
+- name: Deploy the native dummy driver on a simulated bootc host
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars.yml
+  vars:
+    ansible_local:
+      bootc: true
+  environment:
+    PATH: "{{ accel_test_root }}/bin:{{ lookup('env', 'PATH') }}"
+    PYTHONPATH: "{{ accel_test_root }}/python"
+    EDPM_ACCEL_TEST_UNIT: "{{ accel_test_name }}"
+  pre_tasks:
+    - name: Load fixture image IDs
+      ansible.builtin.include_vars: "{{ accel_test_root }}/images.yml"
+  roles:
+    - role: osp.edpm.edpm_accel_drivers
+      edpm_accel_drivers: "{{ accel_test_config }}"

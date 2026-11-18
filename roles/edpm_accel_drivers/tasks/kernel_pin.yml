@@ -1,4 +1,12 @@
 ---
+- name: Require a mutable host before pinning the kernel
+  ansible.builtin.assert:
+    that:
+      - not (ansible_local | default({})).bootc | default(false) | bool
+    fail_msg: >-
+      The bootc kernel is an image property. Set bootc.expected_kernel
+      and rebuild the image rather than enabling kernel_pin.
+
 - name: Validate kernel version format
   ansible.builtin.assert:
     that:

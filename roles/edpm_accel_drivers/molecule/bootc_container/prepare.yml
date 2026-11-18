@@ -1,0 +1,209 @@
+---
+- name: Prepare a disposable delegated driver test host
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Check required preinstalled tools
+      ansible.builtin.shell: command -v {{ item }}
+      loop: [podman, systemctl, rpm, lsinitrd, cpio, python3]
+      changed_when: false
+
+    - name: Inspect the test service before taking ownership
+      ansible.builtin.stat:
+        path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container"
+      register: accel_test_existing_unit
+
+    - name: Require a clean fixture namespace
+      ansible.builtin.assert:
+        that:
+          - not accel_test_existing_unit.stat.exists
+
+    - name: Inspect the synthetic healthcheck fixture namespace
+      ansible.builtin.stat:
+        path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d"
+      register: accel_test_existing_quadlet_dropins
+
+    - name: Require unused Quadlet drop-ins before creating fixtures
+      ansible.builtin.assert:
+        that:
+          - not accel_test_existing_quadlet_dropins.stat.exists
+
+    - name: Check the fixture workspace is unused
+      ansible.builtin.stat:
+        path: "{{ accel_test_root }}"
+      register: accel_test_existing_workspace
+
+    - name: Require a fresh fixture workspace
+      ansible.builtin.assert:
+        that:
+          - not accel_test_existing_workspace.stat.exists
+
+    - name: Create the fixture directories
+      ansible.builtin.file:
+        path: "{{ accel_test_root }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: [build, bin, initramfs, python]
+
+    - name: Record ownership before deploying any fixtures
+      ansible.builtin.copy:
+        content: edpm_accel_drivers/bootc_container
+        dest: "{{ accel_test_root }}/owner"
+        mode: '0644'
+
+    - name: Copy the dummy image build context
+      ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "{{ accel_test_root }}/build/{{ item }}"
+        mode: '0644'
+      loop: [Containerfile, modinfo, modprobe, driver-entrypoint, nvidia-smi]
+
+    - name: Copy the dummy loaded-module metadata wrapper
+      ansible.builtin.copy:
+        src: files/dummy_module_policy.py
+        dest: "{{ accel_test_root }}/dummy_module_policy.py"
+        mode: '0644'
+
+    - name: Install the narrowly scoped synthetic sysfs test adapter
+      ansible.builtin.copy:
+        src: files/sitecustomize.py
+        dest: "{{ accel_test_root }}/python/sitecustomize.py"
+        mode: '0644'
+
+    - name: Create the synthetic healthcheck override directory
+      ansible.builtin.file:
+        path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d"
+        state: directory
+        mode: '0755'
+
+    - name: Use synthetic loaded-module health only for the dummy injector
+      ansible.builtin.copy:
+        dest: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/90-dummy-module.conf"
+        mode: '0644'
+        content: |
+          [Container]
+          HealthCmd=test -s /run/edpm-driver-ready
+
+    - name: Identify the real kernel for the dummy image
+      ansible.builtin.command: uname -r
+      register: accel_test_kernel
+      changed_when: false
+
+    - name: Build two immutable dummy image versions
+      ansible.builtin.command:
+        argv:
+          - podman
+          - build
+          - --build-arg
+          - "KERNEL_RELEASE={{ accel_test_kernel.stdout }}"
+          - --build-arg
+          - "DRIVER_VERSION={{ item }}.0"
+          - --iidfile
+          - "{{ accel_test_root }}/image-{{ item }}"
+          - "{{ accel_test_root }}/build"
+      loop: ['1', '2']
+      changed_when: true
+
+    - name: Read built image IDs
+      ansible.builtin.slurp:
+        src: "{{ accel_test_root }}/image-{{ item }}"
+      loop: ['1', '2']
+      register: accel_test_built_images
+
+    - name: Record image IDs for separate Molecule phases
+      ansible.builtin.copy:
+        content: >-
+          {{ {'accel_test_images': {
+              'initial': accel_test_built_images.results[0].content | b64decode | trim,
+              'updated': accel_test_built_images.results[1].content | b64decode | trim}}
+             | to_nice_yaml }}
+        dest: "{{ accel_test_root }}/images.yml"
+        mode: '0644'
+
+    - name: Provide a read-only bootc status fixture
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/bin/bootc"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          test "$*" = 'status --json' || exit 1
+          printf '%s\n' '{"status":{"staged":null,"booted":{"image":{"image":{"image":"localhost/edpm-bootc-test"},"imageDigest":"sha256:{{ 'a' * 64 }}"}}}}'
+
+    - name: Provide a read-only module policy fixture
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/bin/modprobe"
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          test "$*" = '--showconfig' || exit 1
+          printf 'blacklist nouveau\n'
+
+    - name: Create the dummy service policy environment directory
+      ansible.builtin.file:
+        path: "/etc/systemd/system/edpm_{{ accel_test_name }}.service.d"
+        state: directory
+        mode: '0755'
+
+    - name: Restrict the startup policy fixture PATH to the dummy service
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/edpm_{{ accel_test_name }}.service.d/99-module-policy-test.conf"
+        mode: '0644'
+        content: |
+          [Service]
+          Environment="PATH={{ accel_test_root }}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          Environment="PYTHONPATH={{ accel_test_root }}/python"
+          Environment="EDPM_ACCEL_TEST_UNIT={{ accel_test_name }}"
+          ExecStartPost=
+          ExecStartPost=/usr/bin/python3 {{ accel_test_root }}/dummy_module_policy.py /var/lib/openstack/accel-drivers/{{ accel_test_name }}-policy.py --spec-file /var/lib/openstack/accel-drivers/{{ accel_test_name }}-policy.json --record-ready
+
+    - name: Inspect the host initramfs before creating a missing fixture
+      ansible.builtin.stat:
+        path: "/usr/lib/modules/{{ accel_test_kernel.stdout }}/initramfs.img"
+      register: accel_test_original_initramfs
+
+    - name: Save fixture cleanup ownership
+      ansible.builtin.copy:
+        content: >-
+          {{ {'accel_test_created_initramfs': not accel_test_original_initramfs.stat.exists,
+              'accel_test_initramfs': '/usr/lib/modules/' ~ accel_test_kernel.stdout ~ '/initramfs.img'}
+             | to_nice_yaml }}
+        dest: "{{ accel_test_root }}/ownership.yml"
+        mode: '0644'
+
+    - name: Create a missing initramfs fixture without replacing host content
+      when: not accel_test_original_initramfs.stat.exists
+      block:
+        - name: Build a minimal cpio archive
+          ansible.builtin.shell:
+            cmd: set -o pipefail && printf '.\n' | cpio -o -H newc > ../initramfs.img
+            chdir: "{{ accel_test_root }}/initramfs"
+            executable: /bin/bash
+          changed_when: true
+
+        - name: Ensure the kernel fixture directory exists
+          ansible.builtin.file:
+            path: "/usr/lib/modules/{{ accel_test_kernel.stdout }}"
+            state: directory
+            mode: '0755'
+
+        - name: Install only the missing fixture archive
+          ansible.builtin.copy:
+            src: "{{ accel_test_root }}/initramfs.img"
+            dest: "/usr/lib/modules/{{ accel_test_kernel.stdout }}/initramfs.img"
+            remote_src: true
+            force: false
+            mode: '0644'
+
+    - name: Snapshot the live kernel command line
+      ansible.builtin.slurp:
+        src: /proc/cmdline
+      register: accel_test_cmdline
+
+    - name: Save the original kernel command line
+      ansible.builtin.copy:
+        content: "{{ accel_test_cmdline.content | b64decode }}"
+        dest: "{{ accel_test_root }}/cmdline"
+        mode: '0644'

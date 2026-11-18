@@ -1,0 +1,16 @@
+ARG BASE_IMAGE=registry.access.redhat.com/ubi9/ubi-minimal:latest
+FROM ${BASE_IMAGE}
+ARG KERNEL_RELEASE
+ARG DRIVER_VERSION=1.0
+ENV PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LABEL io.openstack.edpm.accel-drivers='{"version":1,"module":"nvidia","module_root":"/opt","readiness":["/usr/bin/test","-s","/run/edpm-driver-ready"]}'
+RUN printf '%s\n' "${KERNEL_RELEASE}" > /driver-kernel && \
+    printf '%s\n' "${DRIVER_VERSION}" > /driver-version && \
+    mkdir -p "/opt/lib/modules/${KERNEL_RELEASE}/extra" && \
+    printf 'dummy module\n' > "/opt/lib/modules/${KERNEL_RELEASE}/extra/nvidia.ko"
+COPY modinfo /usr/local/bin/modinfo
+COPY modprobe /usr/local/bin/modprobe
+COPY driver-entrypoint /usr/local/bin/driver-entrypoint
+COPY nvidia-smi /usr/local/bin/nvidia-smi
+RUN chmod 0755 /usr/local/bin/modinfo /usr/local/bin/modprobe /usr/local/bin/driver-entrypoint /usr/local/bin/nvidia-smi
+ENTRYPOINT ["/usr/local/bin/driver-entrypoint"]

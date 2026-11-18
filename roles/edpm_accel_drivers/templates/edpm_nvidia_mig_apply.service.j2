@@ -3,6 +3,10 @@ Description=Apply NVIDIA MIG layout
 Before=edpm_libvirt.target
 After=nvidia-persistenced.service
 After=nvidia-fabricmanager.service
+{% if _edpm_accel_drivers_supply | default('package') == 'container-injected' %}
+After=edpm_{{ _edpm_accel_drivers_config.vendors.nvidia_gpu.injector.unit_name }}.service
+Requires=edpm_{{ _edpm_accel_drivers_config.vendors.nvidia_gpu.injector.unit_name }}.service
+{% endif %}
 # Wait for the MIG activation trigger until SR-IOV management target reports healthy (best effort)
 # Do not block if the target is not available (the SR-IOV management service failed then recovered).
 After=edpm_nvidia_sriov_manage.target
@@ -13,14 +17,14 @@ Type=oneshot
 User = root
 Group = root
 # Guard against running MIG apply by the path trigger if any compute instances are in use on the GPU
-ExecCondition=/bin/bash -c 'if [ -n "$(nvidia-smi -i {{ index }} --query-compute-apps=pid --format=csv,noheader)" ]; then echo "ERROR: Compute instances are in use on GPU {{ index }}, refusing to apply MIG layout" >&2; exit 255; fi'
-ExecStartPre=-/usr/bin/nvidia-smi -i {{ index }} -pm 1
-ExecStartPre=/usr/bin/nvidia-smi -i {{ index }} -mig 1
+ExecCondition=/bin/bash -c 'if [ -n "$({{ _edpm_accel_drivers_runtime_prefix | default('') }} nvidia-smi -i {{ index }} --query-compute-apps=pid --format=csv,noheader)" ]; then echo "ERROR: Compute instances are in use on GPU {{ index }}, refusing to apply MIG layout" >&2; exit 255; fi'
+ExecStartPre=-{{ _edpm_accel_drivers_runtime_prefix ~ ' ' if _edpm_accel_drivers_runtime_prefix | default('') else '' }}/usr/bin/nvidia-smi -i {{ index }} -pm 1
+ExecStartPre={{ _edpm_accel_drivers_runtime_prefix ~ ' ' if _edpm_accel_drivers_runtime_prefix | default('') else '' }}/usr/bin/nvidia-smi -i {{ index }} -mig 1
 # Testing shows that it's possible to run the `-cgi` command below, have it "succeed", and the MIG
 # instances still are not actually created. This loop will retry for up to 30 seconds to ensure
 # the MIG instances are actually created. Using ExecStartPost causes the ansible to fail when
 # it sees the service failed to start, so we prefer to have it retry and ultimately succeed.
-ExecStart=/bin/bash -c 'for _ in $(seq 1 30); do /usr/bin/nvidia-smi mig -i {{ index }} -cgi {{ geometry }} -C; sleep 1; nvidia-smi mig -lgi -i {{ index }} 2>/dev/null | grep -q "MIG " && exit 0; done; exit 1'
+ExecStart=/bin/bash -c 'for _ in $(seq 1 30); do {{ _edpm_accel_drivers_runtime_prefix | default('') }} /usr/bin/nvidia-smi mig -i {{ index }} -cgi {{ geometry }} -C; sleep 1; {{ _edpm_accel_drivers_runtime_prefix | default('') }} nvidia-smi mig -lgi -i {{ index }} 2>/dev/null | grep -q "MIG " && exit 0; done; exit 1'
 
 RemainAfterExit=true
 Restart=on-failure

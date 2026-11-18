@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+test "$*" = '--query-gpu=driver_version --format=csv,noheader' || exit 2
+cat /run/edpm-driver-ready

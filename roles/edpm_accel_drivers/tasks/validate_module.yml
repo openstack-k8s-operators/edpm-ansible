@@ -1,0 +1,59 @@
+---
+- name: Read module metadata without loading the driver
+  become: true
+  ansible.builtin.command:
+    argv: >-
+      {{ _edpm_accel_drivers_modinfo_command +
+         ['-b', _edpm_accel_drivers_module_root,
+          '-k', _edpm_accel_drivers_uname.stdout,
+          '-F', item, _edpm_accel_drivers_module] }}
+  loop: [filename, version, vermagic, sig_key]
+  register: _edpm_accel_drivers_modinfo
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require resolvable prebuilt module metadata
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+    fail_msg: >-
+      Cannot inspect {{ _edpm_accel_drivers_module }} {{ item.item }}:
+      {{ item.stderr }}. Supply prebuilt modules and modinfo in the selected
+      image for kernel {{ _edpm_accel_drivers_uname.stdout }}.
+  loop: "{{ _edpm_accel_drivers_modinfo.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Collect the module artifact identity
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_module_info: >-
+      {{ dict(_edpm_accel_drivers_modinfo.results | map(attribute='item') |
+              zip(_edpm_accel_drivers_modinfo.results | map(attribute='stdout') | map('trim'))) }}
+
+- name: Validate module compatibility and signature metadata
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_module_info.filename.startswith('/')
+      - _edpm_accel_drivers_module_info.version is match('^[a-zA-Z0-9._+-]+$')
+      - >-
+        (_edpm_accel_drivers_module_info.vermagic.split() | first | default('')) ==
+        _edpm_accel_drivers_uname.stdout
+      - >-
+        not _edpm_accel_drivers_config.bootc.require_signed_module | bool or
+        _edpm_accel_drivers_module_info.sig_key | length > 0
+      - >-
+        (_edpm_accel_drivers_config.vendors[vendor_name].expected_driver_version | default('')) | length == 0 or
+        _edpm_accel_drivers_module_info.version ==
+        (_edpm_accel_drivers_config.vendors[vendor_name].expected_driver_version | default(''))
+    fail_msg: >-
+      Invalid driver artifact {{ _edpm_accel_drivers_module_info }} for
+      kernel {{ _edpm_accel_drivers_uname.stdout }} and expected version
+      {{ (_edpm_accel_drivers_config.vendors[vendor_name].expected_driver_version | default('')) }}.
+      Provide a matching signed prebuilt driver; runtime builds are unsupported.
+
+- name: Record validated module metadata
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_validation: >-
+      {{ _edpm_accel_drivers_validation |
+         combine({_edpm_accel_drivers_module: _edpm_accel_drivers_module_info}) }}

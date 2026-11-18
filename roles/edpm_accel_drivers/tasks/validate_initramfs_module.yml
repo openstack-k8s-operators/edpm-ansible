@@ -1,0 +1,41 @@
+---
+- name: Require a kernel module path in the initramfs
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_initramfs_module is match('^(usr/)?lib/modules/[^/]+/.+[.]ko([.][a-z0-9]+)?$')
+      - "'..' not in _edpm_accel_drivers_initramfs_module.split('/')"
+
+- name: Calculate the on-disk module SHA-256
+  ansible.builtin.command:
+    argv: [sha256sum, --, "/{{ _edpm_accel_drivers_initramfs_module }}"]
+  register: _edpm_accel_drivers_runtime_sha256
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Extract and hash the initramfs driver payload
+  become: true
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail && lsinitrd -f
+      {{ _edpm_accel_drivers_initramfs_module | quote }}
+      {{ _edpm_accel_drivers_initramfs | quote }} | sha256sum
+    executable: /bin/bash
+  register: _edpm_accel_drivers_initramfs_sha256
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require a consistent image and initramfs driver payload
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_runtime_sha256.rc == 0
+      - _edpm_accel_drivers_initramfs_sha256.rc == 0
+      - >-
+        (_edpm_accel_drivers_runtime_sha256.stdout.split() | first | default('')) ==
+        (_edpm_accel_drivers_initramfs_sha256.stdout.split() | first | default(''))
+    fail_msg: >-
+      The initramfs driver {{ _edpm_accel_drivers_initramfs_module }} is stale
+      or missing from the OS image. Bake matching payloads into the image,
+      switch to that image, and reboot. The role does not rebuild initramfs
+      on bootc.
