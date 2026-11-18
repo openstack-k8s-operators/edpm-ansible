@@ -1,0 +1,10 @@
+---
+- name: "Stop and remove container if exists"
+  become: true
+  containers.podman.podman_container:
+    name: "{{ container }}"
+    state: absent
+  register: result
+  until: result is success
+  retries: 5
+  delay: 10

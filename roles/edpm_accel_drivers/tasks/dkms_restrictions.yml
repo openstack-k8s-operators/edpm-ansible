@@ -26,11 +26,19 @@
 - name: Handle DKMS restrictions and setup
   when: _edpm_accel_drivers_is_dkms | bool
   block:
+    - name: Reject runtime module builds on bootc
+      ansible.builtin.assert:
+        that:
+          - not (ansible_local | default({})).bootc | default(false) | bool
+        fail_msg: >-
+          Image mode cannot host runtime module builds. Supply a prebuilt
+          module in the driver container or OS image instead of DKMS.
+
     - name: Assert DKMS packages are not used on RHEL systems
       ansible.builtin.assert:
         that:
           - not (ansible_facts['distribution'] | lower == 'redhat')
-        fail_msg: "DKMS-based drivers are not supported on RHEL systems. Please use a non-DKMS repository or package."
+        fail_msg: "RHOSO does not support DKMS-managed drivers. Please use a prebuilt signed module."
         success_msg: "DKMS-based drivers are UNSUPPORTED and may result in unexpected behavior."
 
     - name: Add EPEL repository for DKMS (UNSUPPORTED)

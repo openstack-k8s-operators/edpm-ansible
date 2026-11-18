@@ -1,0 +1,64 @@
+---
+- name: Inspect reserved service paths before creating fixture overrides
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "/etc/containers/systemd/edpm_{{ accel_test_unit }}.container"
+    - "/etc/containers/systemd/edpm_{{ accel_test_unit }}.container.d"
+    - "/etc/systemd/system/edpm_{{ accel_test_unit }}.service.d"
+    - "/etc/systemd/system/edpm_{{ accel_test_unit }}.service"
+    - "/usr/lib/systemd/system/edpm_{{ accel_test_unit }}.service"
+  register: accel_test_reserved_paths
+
+- name: Require unused per-vendor fixture paths
+  ansible.builtin.assert:
+    that: not item.stat.exists
+  loop: "{{ accel_test_reserved_paths.results }}"
+
+- name: Inspect any already-loaded unit with the reserved name
+  ansible.builtin.command:
+    argv: [systemctl, show, "edpm_{{ accel_test_unit }}.service", --property=LoadState, --value]
+  register: accel_test_reserved_service
+  changed_when: false
+  failed_when: false
+
+- name: Preserve services not created by this scenario
+  ansible.builtin.assert:
+    that: accel_test_reserved_service.stdout | trim == 'not-found'
+
+- name: Create fixture override directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "/etc/containers/systemd/edpm_{{ accel_test_unit }}.container.d"
+    - "/etc/systemd/system/edpm_{{ accel_test_unit }}.service.d"
+
+- name: Record ownership of this fixture unit
+  ansible.builtin.copy:
+    content: "{{ accel_test_unit }}"
+    dest: "{{ accel_test_root }}/owned-{{ accel_test_unit }}"
+    mode: '0644'
+
+- name: Expose synthetic kernel state only to fixture containers
+  ansible.builtin.copy:
+    dest: "/etc/containers/systemd/edpm_{{ accel_test_unit }}.container.d/90-dummy-module.conf"
+    mode: '0644'
+    content: |
+      [Container]
+      HealthCmd=test -s /run/edpm-driver-ready
+      Volume={{ accel_test_root }}/sys/module:/fixture-modules:rw,z
+      Volume={{ accel_test_root }}/controls:/fixture-controls:ro,z
+
+- name: Restrict synthetic observations to accelerator helper processes
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/edpm_{{ accel_test_unit }}.service.d/99-module-policy-test.conf"
+    mode: '0644'
+    content: |
+      [Service]
+      Restart=no
+      Environment="PATH={{ accel_test_root }}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      Environment="PYTHONPATH={{ accel_test_root }}/python"
+      Environment="EDPM_ACCEL_TEST_ROOT={{ accel_test_root }}"
+      Environment="EDPM_ACCEL_TEST_KERNEL={{ accel_test_kernel_release }}"

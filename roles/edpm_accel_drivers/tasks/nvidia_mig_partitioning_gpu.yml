@@ -47,7 +47,9 @@
   when: _edpm_accel_drivers_nvidia_mig_unit_installed.changed | bool
   become: true
   ansible.builtin.command:
-    cmd: nvidia-smi -i {{ _edpm_accel_drivers_nvidia_mig_gpu_index }} -mig 0
+    cmd: >-
+      {{ _edpm_accel_drivers_runtime_prefix | default('') }}
+      nvidia-smi -i {{ _edpm_accel_drivers_nvidia_mig_gpu_index }} -mig 0
   changed_when: true
 
 - name: Restart edpm_nvidia_mig_apply service to apply new layout

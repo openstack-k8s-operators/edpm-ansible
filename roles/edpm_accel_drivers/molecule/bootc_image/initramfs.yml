@@ -1,0 +1,25 @@
+---
+- name: Remove the previous archive staging tree
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/archive/usr"
+    state: absent
+
+- name: Create the kernel archive directory
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/archive/usr/lib/modules/{{ accel_test_kernel_release }}/extra"
+    state: directory
+    mode: '0755'
+
+- name: Stage matching or stale module bytes
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/archive{{ accel_image_module }}"
+    content: "{{ 'inert module payload\n' if accel_image_payload == 'matching' else 'stale payload\n' }}"
+    mode: '0644'
+  when: accel_image_payload != 'absent'
+
+- name: Build an actual cpio archive for lsinitrd inspection
+  ansible.builtin.shell:
+    cmd: "set -o pipefail; find usr -print | cpio -o -H newc > /usr/lib/modules/{{ accel_test_kernel_release }}/initramfs.img"
+    chdir: "{{ accel_test_root }}/archive"
+    executable: /bin/bash
+  changed_when: true

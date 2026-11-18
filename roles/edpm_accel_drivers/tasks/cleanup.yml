@@ -1,0 +1,24 @@
+---
+- name: Retire only explicitly selected owned injectors
+  ansible.builtin.include_tasks: retire_injector.yml
+  loop: "{{ _edpm_accel_retirement_targets }}"
+  loop_control:
+    loop_var: _edpm_accel_retirement_target
+
+- name: Verify maintenance reboot and retired module absence
+  become: true
+  ansible.builtin.script:
+    cmd: "retirement.py --action verify {{ '--dry-run' if ansible_check_mode else '' }}"
+    executable: /usr/bin/python3
+  register: _edpm_accel_retirement_verification
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Require completed post-reboot retirement verification
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_retirement_verification.rc == 0
+    fail_msg: "{{ _edpm_accel_retirement_verification.stdout | default('Retirement verification failed') }}"
+  when: not ansible_check_mode

@@ -1,0 +1,96 @@
+---
+- name: Require an explicit supply compatible with the host
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_supply in ['package', 'image', 'container-injected']
+      - not _edpm_accel_drivers_bootc | bool or _edpm_accel_drivers_supply != 'package'
+      - _edpm_accel_drivers_bootc | bool or _edpm_accel_drivers_supply != 'image'
+    fail_msg: >-
+      Choose driver_supply explicitly: package on mutable hosts, image on bootc,
+      or container-injected on either. An injector image does not select a route.
+
+- name: Require NVIDIA participation for managed MIG and SR-IOV
+  ansible.builtin.assert:
+    that:
+      - >-
+        not _edpm_accel_drivers_config.features.nvidia_mig.manage | bool or
+        'nvidia_gpu' in _edpm_accel_drivers_enabled_vendors
+    fail_msg: Enable nvidia_gpu before requesting managed NVIDIA MIG/SR-IOV.
+
+- name: Reject an inactive injector declaration
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.value.injector.image | default('') | length == 0 or
+        (_edpm_accel_drivers_supply == 'container-injected' and
+         item.key in _edpm_accel_drivers_enabled_vendors)
+    fail_msg: "{{ item.key }} injector image requires an enabled vendor and container-injected supply."
+  loop: "{{ _edpm_accel_drivers_config.vendors | dict2items }}"
+
+- name: Collect enabled injector resource names
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_injector_unit_names: >-
+      {{ _edpm_accel_drivers_config.vendors | dict2items |
+         selectattr('key', 'in', _edpm_accel_drivers_enabled_vendors) |
+         map(attribute='value.injector.unit_name') | list }}
+    _edpm_accel_drivers_injector_modules: >-
+      {{ _edpm_accel_drivers_config.vendors | dict2items |
+         selectattr('key', 'in', _edpm_accel_drivers_enabled_vendors) |
+         map(attribute='value.module') | list }}
+  when: _edpm_accel_drivers_supply == 'container-injected'
+
+- name: Require distinct injector units and primary modules
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_injector_unit_names | unique | length == _edpm_accel_drivers_enabled_vendors | length
+      - _edpm_accel_drivers_injector_modules | unique | length == _edpm_accel_drivers_enabled_vendors | length
+    fail_msg: Enabled vendors must use distinct injector unit_name and primary module values.
+  when: _edpm_accel_drivers_supply == 'container-injected'
+
+- name: Require a single package installation source per enabled vendor
+  ansible.builtin.assert:
+    that:
+      - >-
+        item.value.repo.url | default('') | length == 0 or
+        item.value.custom_url.url | default('') | length == 0
+    fail_msg: "{{ item.key }} must select either a repository or a custom URL, not both."
+  loop: "{{ _edpm_accel_drivers_config.vendors | dict2items }}"
+  when: item.key in _edpm_accel_drivers_enabled_vendors
+
+- name: Keep OS image identity expectations on bootc hosts
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_bootc | bool or _edpm_accel_drivers_config.bootc.expected_image | length == 0
+    fail_msg: bootc.expected_image compares the booted OS image and requires a bootc host.
+  when: _edpm_accel_drivers_enabled_vendors | length > 0
+
+- name: Require a target version for package kernel pinning
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_config.kernel_pin.version | length > 0
+    fail_msg: kernel_pin.enabled requires kernel_pin.version; it is a package-mode operation.
+  when:
+    - _edpm_accel_drivers_supply == 'package'
+    - _edpm_accel_drivers_config.kernel_pin.enabled | bool
+
+- name: Reject image-only expectations in package mode
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_config.bootc.expected_kernel | length == 0
+      - not _edpm_accel_drivers_config.bootc.require_initramfs_payload | bool
+    fail_msg: >-
+      Image-supply expectations require image or container-injected supply.
+      Use kernel_pin to control package-mode kernel installation and selection.
+  when:
+    - _edpm_accel_drivers_supply == 'package'
+    - _edpm_accel_drivers_enabled_vendors | length > 0
+
+- name: Keep driver version expectations in image-supplied modes
+  ansible.builtin.assert:
+    that:
+      - item.value.expected_driver_version | default('') | length == 0
+    fail_msg: "{{ item.key }} expected_driver_version validates image-supplied artifacts."
+  loop: "{{ _edpm_accel_drivers_config.vendors | dict2items }}"
+  when:
+    - _edpm_accel_drivers_supply == 'package'
+    - item.key in _edpm_accel_drivers_enabled_vendors

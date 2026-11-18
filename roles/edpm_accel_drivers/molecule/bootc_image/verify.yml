@@ -1,0 +1,116 @@
+---
+- name: Verify baked-driver compatibility, provenance and policy failures
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files: [vars.yml]
+  vars:
+    ansible_local: {bootc: true}
+  environment: "{{ accel_image_environment }}"
+  tasks:
+    - name: Read the successful baked-image report
+      ansible.builtin.slurp:
+        src: "{{ accel_test_root }}/report.json"
+      register: accel_image_report
+
+    - name: Require image-mode evidence with a real RPM owner and release-token vermagic
+      ansible.builtin.assert:
+        that:
+          - report.driver_supply == 'image'
+          - report.image_mode_native
+          - not report.certified
+          - report.modules.nvidia.rpm is search('^edpm-molecule-prebuilt-driver-')
+          - report.modules.nvidia.vermagic == accel_test_kernel_release ~ ' SMP preempt'
+          - report.injectors == {}
+      vars:
+        report: "{{ accel_image_report.content | b64decode | from_json }}"
+
+    - name: Accept matching bytes when early payload presence is mandatory
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+      vars:
+        edpm_accel_drivers: >-
+          {{ accel_image_config | combine({'bootc': {
+             'require_initramfs_payload': true}}, recursive=true) }}
+
+    - name: Reject invalid supply, artifact and boot-policy evidence
+      ansible.builtin.include_tasks: reject.yml
+      loop:
+        - {metadata: {missing: true}, message: Cannot inspect nvidia}
+        - {metadata: {signature: ''}, message: Invalid driver artifact}
+        - {metadata: {vermagic: wrong-kernel SMP}, message: Invalid driver artifact}
+        - {metadata: {version: '99.0'}, message: Invalid driver artifact}
+        - {metadata: {unowned: true}, message: has no owning RPM}
+        - {metadata: {dkms: true}, message: requires prebuilt drivers}
+        - {metadata: {staged: true}, message: Reboot any staged deployment}
+        - {override: {bootc: {expected_kernel: wrong-kernel}}, message: Expected kernel}
+        - {cmdline: '', message: missing running-host denylist policy}
+        - {cmdline: 'rd.driver.blacklist=nouveau', message: missing running-host denylist policy}
+        - {cmdline: 'module_blacklist=nouveau,nvidia', message: unexpected policy}
+        - override:
+            driver_supply: container-injected
+            vendors:
+              nvidia_gpu:
+                injector:
+                  image: "sha256:{{ 'a' * 64 }}"
+                  unit_name: accel_driver_image_molecule
+          message: Driver supplied outside the OS image
+      loop_control:
+        loop_var: accel_image_case
+        label: "{{ accel_image_case.message }}"
+
+    - name: Build a stale initramfs payload
+      ansible.builtin.include_tasks: initramfs.yml
+      vars:
+        accel_image_payload: stale
+
+    - name: Reject stale bytes even without mandatory initramfs presence
+      ansible.builtin.include_tasks: reject.yml
+      vars:
+        accel_image_case: {message: is stale}
+
+    - name: Build an initramfs without the driver
+      ansible.builtin.include_tasks: initramfs.yml
+      vars:
+        accel_image_payload: absent
+
+    - name: Accept optional absence of an early driver payload
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+      vars:
+        edpm_accel_drivers: "{{ accel_image_config }}"
+
+    - name: Reject absent payload when early loading is required
+      ansible.builtin.include_tasks: reject.yml
+      vars:
+        accel_image_case:
+          override: {bootc: {require_initramfs_payload: true}}
+          message: Initramfs driver payloads
+
+    - name: Supply kernel-only static passthrough suppression
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/cmdline"
+        content: module_blacklist=nouveau,nvidia
+        mode: '0644'
+
+    - name: Validate explicitly suppressed image-owned NVIDIA modules
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+      vars:
+        edpm_accel_drivers: >-
+          {{ accel_image_config | combine({'vendors': {'nvidia_gpu': {
+             'denylist_modules': ['nouveau', 'nvidia']}}}, recursive=true) }}
+
+    - name: Inspect forbidden mutations and unexpected service creation
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ accel_test_root }}/unexpected-command"
+        - "{{ edpm_container_state_file }}"
+        - /etc/containers/systemd/edpm_accel_driver_image_molecule.container
+      register: accel_image_side_effects
+
+    - name: Require validation-only behavior
+      ansible.builtin.assert:
+        that: not item.stat.exists
+      loop: "{{ accel_image_side_effects.results }}"

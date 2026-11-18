@@ -1,5 +1,13 @@
 ---
 
+- name: Require a mutable host before downloading driver installers
+  ansible.builtin.assert:
+    that:
+      - not (ansible_local | default({})).bootc | default(false) | bool
+    fail_msg: >-
+      Image mode cannot host runtime module builds or .run installers.
+      Provide a prebuilt driver container or bake a signed module into the OS image.
+
 - name: Extract filename from URL
   ansible.builtin.set_fact:
     _edpm_accel_drivers_filename: "{{ _edpm_accel_drivers_custom_url.split('/')[-1] }}"

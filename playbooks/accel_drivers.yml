@@ -16,6 +16,6 @@
           - "local"
           - "distribution"
 
-    - name: Deploy accelerator drivers
+    - name: Run the accelerator driver role
       ansible.builtin.import_role:
         name: osp.edpm.edpm_accel_drivers

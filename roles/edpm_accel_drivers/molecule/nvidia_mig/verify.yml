@@ -37,3 +37,65 @@
       ansible.builtin.assert:
         that: "'nvidia-smi mig -i 1 -cgi 2g.12gb,2g.12gb' in (_edpm_accel_drivers_nvidia_mig_unit_content_1.content | b64decode)"
         fail_msg: "edpm_nvidia_mig_apply_1.service does not contain expected MIG command for GPU 1 and geometry 2g.12gb,2g.12gb"
+
+    - name: Refuse MIG reconfiguration while the fixture reports GPU workloads
+      block:
+        - name: Mark the fixture GPU busy
+          become: true
+          ansible.builtin.copy:
+            dest: /run/edpm-molecule-mig-busy
+            content: '12345'
+            mode: '0644'
+
+        - name: Reset the busy-GPU refusal result
+          ansible.builtin.set_fact:
+            accel_mig_busy_rejected: false
+
+        - name: Observe GPU mutation commands during the busy attempt
+          become: true
+          ansible.builtin.copy:
+            dest: /run/edpm-molecule-mig-mutations
+            content: ''
+            mode: '0644'
+
+        - name: Attempt to change geometry on a busy GPU
+          block:
+            - name: Apply the changed geometry
+              ansible.builtin.include_role:
+                name: edpm_accel_drivers
+              vars:
+                edpm_accel_drivers:
+                  vendors:
+                    nvidia_gpu: {enabled: true}
+                  features:
+                    nvidia_mig:
+                      manage: true
+                      geometries: [3g.20gb, 1g.5gb]
+          rescue:
+            - name: Require an actionable busy-GPU failure
+              ansible.builtin.assert:
+                that: "'GPU workloads in use' in ansible_failed_result.msg"
+            - name: Record the expected refusal
+              ansible.builtin.set_fact:
+                accel_mig_busy_rejected: true
+
+        - name: Read observed GPU mutation commands
+          become: true
+          ansible.builtin.slurp:
+            src: /run/edpm-molecule-mig-mutations
+          register: accel_mig_mutations
+
+        - name: Verify busy workloads prevent live MIG mutation
+          ansible.builtin.assert:
+            that:
+              - accel_mig_busy_rejected
+              - accel_mig_mutations.content | b64decode | length == 0
+      always:
+        - name: Clear the fixture workload marker
+          become: true
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /run/edpm-molecule-mig-busy
+            - /run/edpm-molecule-mig-mutations

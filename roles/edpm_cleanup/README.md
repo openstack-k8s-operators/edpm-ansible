@@ -64,6 +64,33 @@ The cleanup role will clean up all services NOT in `edpm_services`.
 
 ## The Cleanup Process
 
+### Retire accelerator injectors
+
+Drain and cordone compute nodes.
+Keep the `cleanup` service in the NodeSet and
+run it in a maintenance deployment. Omit `accel-drivers` to retire all its
+registered vendors' injectors, or retain it and select individual ones:
+
+```yaml
+edpm_cleanup_accel_injectors:
+  - vendor: nvidia_gpu
+    unit_name: accel_driver_nvidia_gpu
+```
+
+Expect a reboot-required failure after teardown. Reboot the drained node and rerun
+cleanup to verify module absence. Clear the explicit target list before deploying a
+replacement. Keep healthy vendors in service. Use the same procedure before
+renaming a containerized driver injector service.
+
+Retirement verifies GPU usage on host and in libvirt domains XML files,
+stops the selected service, removes its owned Quadlet/unit sources and
+registry entry, then preserves reboot evidence outside generic service directories.
+
+Accelerator deployment failures inhibit future boots of the injector until a succesful
+deployment.
+
+### Remove other services
+
 When you run the cleanup playbook:
 1. Reads the state file to get all deployed services
 2. Compares with `edpm_services` to determine which services to keep

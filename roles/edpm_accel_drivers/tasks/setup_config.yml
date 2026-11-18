@@ -15,3 +15,29 @@
       {{ _edpm_accel_drivers_config.vendors | dict2items |
          selectattr('value.enabled', 'equalto', true) |
          map(attribute='key') | list }}
+
+- name: Require at least one vendor to be enabled
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_enabled_vendors | length > 0
+    fail_msg: >-
+      No vendors are enabled. Enable at least one vendor, or omit accel-drivers
+      from the OpenStackDataPlaneNodeSet spec.services list when accelerator
+      management is not needed.
+
+- name: Select driver supply and reset validation results
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_bootc: >-
+      {{ (ansible_local | default({})).bootc | default(false) | bool }}
+    _edpm_accel_drivers_supply: >-
+      {{ _edpm_accel_drivers_config.driver_supply }}
+    _edpm_accel_drivers_role_path: "{{ role_path }}"
+    _edpm_accel_drivers_validation: {}
+    _edpm_accel_drivers_loaded_identity: {}
+    _edpm_accel_drivers_prepared_injectors: {}
+    _edpm_accel_drivers_injector_results: {}
+    _edpm_accel_drivers_injector_policies: {}
+    _edpm_accel_drivers_runtime_prefix: ""
+
+- name: Validate supply ownership and inactive declarations
+  ansible.builtin.import_tasks: validate_sources.yml

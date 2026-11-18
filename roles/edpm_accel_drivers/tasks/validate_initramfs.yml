@@ -1,0 +1,58 @@
+---
+- name: Locate the booted image initramfs
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_initramfs: >-
+      /usr/lib/modules/{{ _edpm_accel_drivers_uname.stdout }}/initramfs.img
+
+- name: Inspect the booted image initramfs
+  ansible.builtin.stat:
+    path: "{{ _edpm_accel_drivers_initramfs }}"
+  register: _edpm_accel_drivers_initramfs_stat
+
+- name: Require a readable nonempty image initramfs
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_initramfs_stat.stat.exists
+      - _edpm_accel_drivers_initramfs_stat.stat.isreg | default(false)
+      - _edpm_accel_drivers_initramfs_stat.stat.size | default(0) | int > 0
+    fail_msg: >-
+      {{ _edpm_accel_drivers_initramfs }} is missing or empty. Rebuild the
+      bootc image, switch to it, and reboot. This role does not run dracut
+      or change kernel arguments on bootc.
+
+- name: List booted initramfs payloads
+  become: true
+  ansible.builtin.command:
+    argv: [lsinitrd, "{{ _edpm_accel_drivers_initramfs }}"]
+  register: _edpm_accel_drivers_initramfs_listing
+  changed_when: false
+  check_mode: false
+
+- name: Select driver payloads from the initramfs
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_initramfs_modules: >-
+      {{ _edpm_accel_drivers_initramfs_listing.stdout_lines |
+         select('search', '/' ~ _edpm_accel_drivers_module ~ '[^/ ]*[.]ko([.][a-z0-9]+)?$') |
+         map('split') | map('last') | list }}
+
+- name: Enforce the declared initramfs driver supply
+  ansible.builtin.assert:
+    that:
+      - >-
+        _edpm_accel_drivers_supply != 'container-injected' or
+        _edpm_accel_drivers_initramfs_modules | length == 0
+      - >-
+        not _edpm_accel_drivers_config.bootc.require_initramfs_payload | bool or
+        _edpm_accel_drivers_initramfs_modules | length > 0
+    fail_msg: >-
+      Initramfs driver payloads {{ _edpm_accel_drivers_initramfs_modules }}
+      disagree with driver_supply={{ _edpm_accel_drivers_supply }} and
+      require_initramfs_payload={{ _edpm_accel_drivers_config.bootc.require_initramfs_payload }}.
+      Bake the correct payload into the image, switch to it, and reboot.
+
+- name: Compare every baked driver payload with the OS image
+  ansible.builtin.include_tasks: validate_initramfs_module.yml
+  loop: "{{ _edpm_accel_drivers_initramfs_modules }}"
+  loop_control:
+    loop_var: _edpm_accel_drivers_initramfs_module
+  when: _edpm_accel_drivers_supply == 'image'

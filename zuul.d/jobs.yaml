@@ -27,6 +27,10 @@
     timeout: 3600
     files:
       - ^roles/edpm_accel_drivers/(defaults|files|handlers|library|lookup_plugins|module_utils|molecule|tasks|templates|vars).*
+      - ^roles/edpm_(cleanup|container_standalone|container_rm)/.*
+      - ^molecule/.*
+      - ^zuul.d/.*
+      - ^(molecule-requirements.txt|requirements.yml)$
     vars:
       TEST_RUN: edpm_accel_drivers
 - job:
@@ -41,6 +45,10 @@
     parent: edpm-ansible-molecule-base
     files:
      - ^roles/edpm_cleanup/(defaults|files|handlers|library|lookup_plugins|module_utils|molecule|tasks|templates|vars).*
+     - ^roles/edpm_(accel_drivers|container_standalone|container_rm)/.*
+     - ^molecule/.*
+     - ^zuul.d/.*
+     - ^(molecule-requirements.txt|requirements.yml)$
     vars:
       TEST_RUN: edpm_cleanup
 - job:

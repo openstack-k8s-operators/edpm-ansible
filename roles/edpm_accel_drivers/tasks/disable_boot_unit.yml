@@ -1,0 +1,87 @@
+---
+- name: Disable a known injector on subsequent boots
+  become: true
+  vars:
+    _edpm_accel_drivers_failure_stem: "edpm_{{ _edpm_accel_drivers_failure_unit }}"
+    _edpm_accel_drivers_failure_quadlet_path: >-
+      {{ edpm_container_standalone_quadlet_dir | default('/etc/containers/systemd') }}/{{ _edpm_accel_drivers_failure_stem }}.container
+  block:
+    - name: Require a path-safe known injector name
+      ansible.builtin.assert:
+        that:
+          - _edpm_accel_drivers_failure_unit is string
+          - _edpm_accel_drivers_failure_unit is match('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')
+          - not _edpm_accel_drivers_failure_unit.startswith('edpm_')
+
+    - name: Inspect the known injector Quadlet directly
+      ansible.builtin.stat:
+        path: "{{ _edpm_accel_drivers_failure_quadlet_path }}"
+        follow: false
+        get_checksum: false
+        get_mime: false
+      register: _edpm_accel_drivers_failure_quadlet_stat
+
+    - name: Inhibit future boots only when the known injector exists
+      when: _edpm_accel_drivers_failure_quadlet_stat.stat.exists
+      block:
+        - name: Require a regular known injector Quadlet
+          ansible.builtin.assert:
+            that:
+              - _edpm_accel_drivers_failure_quadlet_stat.stat.isreg | default(false)
+              - not _edpm_accel_drivers_failure_quadlet_stat.stat.islnk | default(false)
+
+        - name: Inspect the existing boot inhibition
+          ansible.builtin.stat:
+            path: "{{ _edpm_accel_drivers_failure_quadlet_path }}.d/99-edpm-accel-failure.conf"
+          register: _edpm_accel_drivers_failure_override
+
+        - name: Create the current-boot permission directory
+          ansible.builtin.file:
+            path: /run/edpm-accel-drivers
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Preserve current-boot starts when first inhibiting future boots
+          ansible.builtin.copy:
+            content: "Current boot remains permitted after accelerator deployment failure.\n"
+            dest: "/run/edpm-accel-drivers/{{ _edpm_accel_drivers_failure_stem }}.allow"
+            owner: root
+            group: root
+            mode: '0644'
+            force: false
+          when: not _edpm_accel_drivers_failure_override.stat.exists
+
+        - name: Create the injector Quadlet drop-in directory
+          ansible.builtin.file:
+            path: "{{ _edpm_accel_drivers_failure_quadlet_path }}.d"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: Disable future boot activation without touching the running unit
+          ansible.builtin.copy:
+            dest: "{{ _edpm_accel_drivers_failure_quadlet_path }}.d/99-edpm-accel-failure.conf"
+            owner: root
+            group: root
+            mode: '0644'
+            content: |
+              [Unit]
+              ConditionPathExists=/run/edpm-accel-drivers/{{ _edpm_accel_drivers_failure_stem }}.allow
+              [Install]
+              WantedBy=
+              RequiredBy=
+              Alias=
+
+        - name: Record the unit disabled for subsequent boots
+          ansible.builtin.set_fact:
+            _edpm_accel_drivers_boot_disabled_units: >-
+              {{ _edpm_accel_drivers_boot_disabled_units + [_edpm_accel_drivers_failure_stem ~ '.service'] }}
+  rescue:
+    - name: Record this unit's cleanup failure and continue with other units
+      ansible.builtin.set_fact:
+        _edpm_accel_drivers_cleanup_errors: >-
+          {{ _edpm_accel_drivers_cleanup_errors +
+             ['Could not disable boot activation for injector ' ~ _edpm_accel_drivers_failure_unit] }}

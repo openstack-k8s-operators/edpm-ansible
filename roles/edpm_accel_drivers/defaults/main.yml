@@ -1,13 +1,30 @@
 ---
 edpm_accel_drivers:
+  driver_supply: "{{ 'container-injected' if (ansible_local | default({})).bootc | default(false) | bool else 'package' }}"
   cache_dir: "/var/cache/accel-drivers"
   cleanup_temp_files: true
   download:
     delay: "{{ edpm_download_delay | default(60) }}"
     retries: "{{ edpm_download_retries | default(5) }}"
+  bootc:
+    strict: true
+    expected_kernel: ""
+    expected_image: ""
+    require_signed_module: true
+    require_initramfs_payload: false
+    report_path: /var/lib/openstack/accel-drivers/bootc-report.json
   vendors:
     nvidia_gpu:
       enabled: false
+      expected_driver_version: ""
+      injector:
+        image: ""
+        unit_name: accel_driver_nvidia_gpu
+        volumes: []
+        before:
+          - edpm_libvirt.target
+          - edpm_nova_compute.service
+      module: nvidia
       denylist_modules:
         - nouveau
       repo:
@@ -24,6 +41,15 @@ edpm_accel_drivers:
         disable_gpg_check: false
     amd_gpu:
       enabled: false
+      expected_driver_version: ""
+      injector:
+        image: ""
+        unit_name: accel_driver_amd_gpu
+        volumes: []
+        before:
+          - edpm_libvirt.target
+          - edpm_nova_compute.service
+      module: amdgpu
       denylist_modules:
         - amdgpu
       repo:
