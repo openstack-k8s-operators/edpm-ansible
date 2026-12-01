@@ -22,3 +22,92 @@
           touch /tmp/edpm_bootstrap_command
           ls -l /tmp
         edpm_bootstrap_pq_crypto_policy: true
+
+    # EL10 and later do not ship fips-mode-setup: the FIPS tasks must only
+    # validate the kernel state against the requested mode and fail with
+    # remediation guidance on a mismatch. Exercise both entry points
+    # (fips_status.yml standalone report and the bootstrap fips.yml) with
+    # the actual kernel state, so this works on FIPS and non-FIPS hosts.
+    - name: "Gather distribution facts for the FIPS exercise"
+      ansible.builtin.setup:
+        filter: distribution_major_version
+      when: ansible_facts.distribution_major_version is not defined
+
+    - name: "Exercise the FIPS tasks on EL10 and later"
+      when: ansible_facts.distribution_major_version | int >= 10
+      block:
+        - name: "Slurp the kernel FIPS state"
+          ansible.builtin.slurp:
+            src: /proc/sys/crypto/fips_enabled
+          register: _molecule_fips_kernel
+
+        - name: "Set the matching and mismatching FIPS modes"
+          ansible.builtin.set_fact:
+            _molecule_fips_matching: >-
+              {{ 'enabled' if (_molecule_fips_kernel.content | b64decode | trim) == '1'
+                 else 'disabled' }}
+            _molecule_fips_mismatching: >-
+              {{ 'disabled' if (_molecule_fips_kernel.content | b64decode | trim) == '1'
+                 else 'enabled' }}
+
+        - name: "Report the FIPS status with the check mode"
+          ansible.builtin.include_role:
+            name: "osp.edpm.edpm_bootstrap"
+            tasks_from: "fips_status.yml"
+          vars:
+            edpm_bootstrap_fips_mode: "check"
+
+        - name: "Run the bootstrap FIPS tasks with the matching mode"
+          ansible.builtin.include_role:
+            name: "osp.edpm.edpm_bootstrap"
+            tasks_from: "fips.yml"
+          vars:
+            edpm_bootstrap_fips_mode: "{{ _molecule_fips_matching }}"
+
+        - name: "Expect the FIPS status tasks to fail on a mismatch"
+          block:
+            - name: "Run the FIPS status tasks with the mismatching mode"
+              ansible.builtin.include_role:
+                name: "osp.edpm.edpm_bootstrap"
+                tasks_from: "fips_status.yml"
+              vars:
+                edpm_bootstrap_fips_mode: "{{ _molecule_fips_mismatching }}"
+
+            - name: "Fail when the FIPS status tasks did not fail"
+              ansible.builtin.fail:
+                msg: >-
+                  fips_status.yml was expected to fail with the mismatching mode
+                  {{ _molecule_fips_mismatching }} but it succeeded
+
+          rescue:
+            - name: "Assert the FIPS status failure carries the remediation guidance"
+              ansible.builtin.assert:
+                that:
+                  - "'do not support changing FIPS mode after installation' in ansible_failed_result.msg"
+                  - "'Reprovision the node' in ansible_failed_result.msg"
+                  - "'top level edpm_fips_mode' in ansible_failed_result.msg"
+                  - "'role variable edpm_bootstrap_fips_mode' in ansible_failed_result.msg"
+
+        - name: "Expect the bootstrap FIPS tasks to fail on a mismatch"
+          block:
+            - name: "Run the bootstrap FIPS tasks with the mismatching mode"
+              ansible.builtin.include_role:
+                name: "osp.edpm.edpm_bootstrap"
+                tasks_from: "fips.yml"
+              vars:
+                edpm_bootstrap_fips_mode: "{{ _molecule_fips_mismatching }}"
+
+            - name: "Fail when the bootstrap FIPS tasks did not fail"
+              ansible.builtin.fail:
+                msg: >-
+                  fips.yml was expected to fail with the mismatching mode
+                  {{ _molecule_fips_mismatching }} but it succeeded
+
+          rescue:
+            - name: "Assert the bootstrap FIPS failure carries the remediation guidance"
+              ansible.builtin.assert:
+                that:
+                  - "'do not support changing FIPS mode after installation' in ansible_failed_result.msg"
+                  - "'Reprovision the node' in ansible_failed_result.msg"
+                  - "'top level edpm_fips_mode' in ansible_failed_result.msg"
+                  - "'role variable edpm_bootstrap_fips_mode' in ansible_failed_result.msg"

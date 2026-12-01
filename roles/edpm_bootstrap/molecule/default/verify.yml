@@ -55,3 +55,9 @@
       register: pq_sshd_backend
       failed_when: pq_sshd_backend.rc != 0
       changed_when: false
+
+    - name: Verify the FIPS reboot marker was not created
+      ansible.builtin.stat:
+        path: /var/lib/openstack/reboot_required/fips_reboot
+      register: fips_reboot_stat
+      failed_when: fips_reboot_stat.stat.exists

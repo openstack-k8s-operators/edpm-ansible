@@ -14,7 +14,13 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
+- name: Gather distribution facts
+  ansible.builtin.setup:
+    filter: distribution_major_version
+  when: ansible_facts.distribution_major_version is not defined
+
 - name: Check FIPS status
+  when: ansible_facts.distribution_major_version | int < 10
   become: true
   ansible.builtin.command: fips-mode-setup --is-enabled
   register: _fips_mode
@@ -22,6 +28,7 @@
   failed_when: false
 
 - name: Show FIPS status on node
+  when: ansible_facts.distribution_major_version | int < 10
   ansible.builtin.debug:
     msg: >
       {{
@@ -31,7 +38,9 @@
       }}
 
 - name: Assert that we have the wanted status
-  when: edpm_bootstrap_fips_mode != 'check'
+  when:
+    - ansible_facts.distribution_major_version | int < 10
+    - edpm_bootstrap_fips_mode != 'check'
   ansible.builtin.assert:
     that:
       - >
@@ -52,3 +61,7 @@
         map(attribute='state') | first
       }} while the requested state was
       {{ edpm_bootstrap_fips_mode }}
+
+- name: Validate the installed FIPS mode on EL10 and later
+  ansible.builtin.include_tasks: fips_status_kernel.yml
+  when: ansible_facts.distribution_major_version | int >= 10
