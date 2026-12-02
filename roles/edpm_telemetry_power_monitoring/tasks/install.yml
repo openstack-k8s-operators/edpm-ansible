@@ -14,6 +14,29 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
+# configure.yml also sets these, but the update and upgrade flows skip it and
+# both this file and the quadlet template read them. custom.conf is stat'ed at
+# the node copy, configure.yml stats the controller path.
+- name: Determine if cacert file exists
+  ansible.builtin.stat:
+    path: "{{ edpm_telemetry_cacerts }}/tls-ca-bundle.pem"
+  register: ca_bundle_stat_res
+
+- name: Check that tls.crt exists
+  ansible.builtin.stat:
+    path: "{{ edpm_telemetry_certs }}/tls.crt"
+  register: tls_crt_stat
+
+- name: Check that tls.key exists
+  ansible.builtin.stat:
+    path: "{{ edpm_telemetry_certs }}/tls.key"
+  register: tls_key_stat
+
+- name: Check for custom.conf on the node
+  ansible.builtin.stat:
+    path: "{{ edpm_telemetry_config_dest }}/custom.conf"
+  register: custom_ceilometer_conf
+
 - name: Create a directory for container health checks
   ansible.builtin.file:
     path: /var/lib/openstack/healthchecks

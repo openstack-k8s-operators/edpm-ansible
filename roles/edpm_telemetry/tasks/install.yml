@@ -29,6 +29,13 @@
     path: "{{ edpm_telemetry_certs }}/tls.key"
   register: tls_key_stat
 
+# configure.yml also sets this, from the controller path. Stat the node copy
+# here so the update and upgrade flows, which skip configure.yml, still get it.
+- name: Check for custom.conf on the node
+  ansible.builtin.stat:
+    path: "{{ edpm_telemetry_config_dest }}/custom.conf"
+  register: custom_ceilometer_conf
+
 - name: Create a directory for container health checks
   ansible.builtin.file:
     path: /var/lib/openstack/healthchecks
