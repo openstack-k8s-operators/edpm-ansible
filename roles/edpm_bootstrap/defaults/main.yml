@@ -79,16 +79,16 @@ edpm_bootstrap_swap_partition_label: swap1
 # Can be used to register systems using any arbitrary registration command(s).
 edpm_bootstrap_command: ""
 
-# edpm_bootstrap_fips_mode is used to check fips status or enable/disable it
-# can take on the following values:
-# enabled: Enable FIPS
-# disabled: Disable FIPS
-# check: Check the FIPS status
-# The default is `check` if the top level var `edpm_fips_mode` is not defined
+# edpm_bootstrap_fips_mode is used to check the FIPS status or, on EL9,
+# enable/disable it. It can take on the following values:
+# enabled: Enable FIPS (EL9); on EL10 and later, require FIPS to be enabled
+# disabled: Disable FIPS (EL9); on EL10 and later, require FIPS to be disabled
+# check: Check/report the FIPS status without enforcing it
 edpm_bootstrap_fips_mode: "{{ edpm_fips_mode | default('check', true) }}"
 
-# Map between `fips-mode-setup --is-enabled` exit status
-# and messages, as defined in man page fips-mode-setup(8)
+# Map between `fips-mode-setup --is-enabled` exit status and messages, as
+# defined in man page fips-mode-setup(8). Legacy (EL9) only: EL10 and later
+# do not ship fips-mode-setup.
 edpm_bootstrap_fips_fms_status:
   - {exit_code: 0, state: 'enabled', message: 'FIPS is enabled'}
   - {exit_code: 1, state: 'inconsistent', message: 'FIPS setup is inconsistent'}

@@ -90,11 +90,11 @@ argument_specs:
         type: str
         default: check
         description: |
-          edpm_bootstrap_fips_mode is used to check fips status or enable/disable it
-          can take on the following values:
-          enabled: Enable FIPS
-          disabled: Disable FIPS
-          check: Check the FIPS status (this is the default)
+          edpm_bootstrap_fips_mode is used to check the FIPS status or, on
+          EL9, enable/disable it. It can take on the following values:
+          enabled: Enable FIPS (EL9); on EL10 and later, require FIPS to be enabled
+          disabled: Disable FIPS (EL9); on EL10 and later, require FIPS to be disabled
+          check: Check/report the FIPS status (this is the default)
 
       edpm_bootstrap_fips_fms_status:
         type: list
@@ -104,7 +104,8 @@ argument_specs:
           - {exit_code: 2, message: 'FIPS is disabled'}
         description: |
           Map between `fips-mode-setup --is-enabled` exit status
-          and messages, as defined in man page fips-mode-setup(8)
+          and messages, as defined in man page fips-mode-setup(8).
+          Legacy (EL9) only: EL10 and later do not ship fips-mode-setup.
 
       edpm_bootstrap_reboot_dir:
         type: path

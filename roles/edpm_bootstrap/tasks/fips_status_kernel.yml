@@ -1,0 +1,48 @@
+---
+# Copyright 2026 Red Hat, Inc.
+# All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may
+# not use this file except in compliance with the License. You may obtain
+# a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
+
+- name: Check kernel FIPS status
+  become: true
+  ansible.builtin.slurp:
+    src: /proc/sys/crypto/fips_enabled
+  register: _edpm_bootstrap_fips_kernel
+
+- name: Set the kernel FIPS state
+  ansible.builtin.set_fact:
+    _edpm_bootstrap_fips_state: >-
+      {{ 'enabled' if (_edpm_bootstrap_fips_kernel.content | b64decode | trim) == '1'
+         else 'disabled' }}
+
+- name: Show kernel FIPS status on node
+  ansible.builtin.debug:
+    msg: FIPS is {{ _edpm_bootstrap_fips_state }}
+
+- name: Assert that we have the wanted status
+  when: edpm_bootstrap_fips_mode != 'check'
+  ansible.builtin.assert:
+    that:
+      - edpm_bootstrap_fips_mode == _edpm_bootstrap_fips_state
+    success_msg: >
+      The current state of FIPS is {{ _edpm_bootstrap_fips_state }} as requested.
+    fail_msg: >
+      The current state of FIPS is {{ _edpm_bootstrap_fips_state }} while
+      the requested state was {{ edpm_bootstrap_fips_mode }}. EL10 and
+      later do not support changing FIPS mode after installation
+      (fips-mode-setup has been removed). Reprovision the node with the
+      required FIPS mode selected at installation time, or correct the
+      requested value (top level edpm_fips_mode, or role variable
+      edpm_bootstrap_fips_mode) if it does not reflect the intended
+      policy.
