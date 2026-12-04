@@ -185,6 +185,10 @@ argument_specs:
           - "{{ edpm_telemetry_config_dest }}/openstack_network_exporter.yaml:/etc/openstack_network_exporter/openstack_network_exporter.yaml:z"
           - /proc:/host/proc:ro
         description: "List of always-present volume mounts for openstack_network_exporter"
+      edpm_telemetry_network_exporter_tls_cacert_volumes:
+        type: list
+        required: false
+        description: "List of CA bundle volume mounts for openstack_network_exporter, added when CA bundle exists"
       edpm_telemetry_network_exporter_tls_volumes:
         type: list
         required: false
