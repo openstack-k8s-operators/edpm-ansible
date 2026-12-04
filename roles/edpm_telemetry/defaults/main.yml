@@ -135,6 +135,8 @@ edpm_telemetry_podman_exporter_tls_volumes:
 edpm_telemetry_network_exporter_common_volumes:
   - "{{ edpm_telemetry_config_dest }}/openstack_network_exporter.yaml:/etc/openstack_network_exporter/openstack_network_exporter.yaml:z"
   - /proc:/host/proc:ro
+edpm_telemetry_network_exporter_tls_cacert_volumes:
+  - "{{ edpm_telemetry_cacerts }}/tls-ca-bundle.pem:/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro,z"
 edpm_telemetry_network_exporter_tls_volumes:
   - "{{ edpm_telemetry_certs }}:/etc/openstack_network_exporter/tls:z"
   - "{{ edpm_telemetry_config_dest }}/web_config.yaml:/etc/openstack_network_exporter/web_config.yaml:z"
