@@ -37,6 +37,24 @@
         content: "{{ edpm_nftables_user_rules }}"
         mode: "0644"
 
+- name: Restore podman firewall rules whenever nftables is (re)loaded
+  become: true
+  block:
+    - name: Install podman network reload unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/edpm-podman-network-reload.service
+        src: edpm-podman-network-reload.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Enable and start podman network reload unit
+      ansible.builtin.systemd:
+        name: edpm-podman-network-reload.service
+        enabled: true
+        state: started
+        daemon_reload: true
+
 - name: IPtables compatibility layout
   become: true
   block:
@@ -82,6 +100,15 @@
       register: nft_iptables_retry
       changed_when: nft_iptables_retry.rc == 0
       failed_when: nft_iptables_retry.rc != 0
+      when:
+        - iptables_nft_ruleset.changed  # noqa: no-handler
+        - nft_iptables.rc != 0
+
+    # Deleting the ip nat/filter tables above also removed netavark's rules.
+    - name: Restore podman firewall rules after table cleanup
+      ansible.builtin.systemd:
+        name: edpm-podman-network-reload.service
+        state: restarted
       when:
         - iptables_nft_ruleset.changed  # noqa: no-handler
         - nft_iptables.rc != 0
