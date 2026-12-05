@@ -1,0 +1,86 @@
+---
+# Copyright 2026 Red Hat, Inc.
+# All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may
+# not use this file except in compliance with the License. You may obtain
+# a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
+
+# swift never recorded a legacy unit list in update.yml. These are the 18
+# container_defs that carried "restart: always", which is what made
+# edpm_container_manage write a unit for them, and they match the 14 quadlet
+# keys in run.yml one to one.
+- name: Check for legacy container_manage units
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/edpm_{{ item }}.service"
+  loop: &swift_legacy_containers
+    - rsync
+    - swift_account_auditor
+    - swift_account_reaper
+    - swift_account_replicator
+    - swift_account_server
+    - swift_container_auditor
+    - swift_container_replicator
+    - swift_container_server
+    - swift_container_updater
+    - swift_object_auditor
+    - swift_object_expirer
+    - swift_object_replicator
+    - swift_object_server
+    - swift_object_updater
+  register: edpm_swift_legacy_units
+
+# Stop while the unit files are still on disk so systemd runs the legacy
+# ExecStop, and so the units go inactive and avoid any corrupt state
+# in case of any interrupt before the reload is triggered.
+- name: Stop and disable legacy container_manage services
+  become: true
+  ansible.builtin.systemd:
+    name: "edpm_{{ item.item }}.service"
+    state: stopped
+    enabled: false
+  loop: "{{ edpm_swift_legacy_units.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Remove the old container_manage units from /etc/systemd/system/ so they do not
+# shadow the Quadlet-generated units in /run/systemd/generator/ (systemd
+# precedence). No daemon_reload here — the quadlet path reloads systemd.
+- name: Remove legacy container_manage units that shadow Quadlet
+  become: true
+  ansible.builtin.file:
+    path: "/etc/systemd/system/edpm_{{ item }}.service"
+    state: absent
+  loop: *swift_legacy_containers
+
+# The ring and conf volume facts default to [] and only configure.yml fills them.
+- name: Render Swift configuration before redeploy
+  ansible.builtin.include_tasks:
+    file: configure.yml
+    apply:
+      tags:
+        - edpm_swift
+        - edpm_upgrade_services
+  tags:
+    - edpm_swift
+    - edpm_upgrade_services
+
+- name: Redeploy Swift service after upgrade tasks
+  ansible.builtin.include_tasks:
+    file: run.yml
+    apply:
+      become: true
+      tags:
+        - edpm_swift
+        - edpm_upgrade_services
+  tags:
+    - edpm_swift
+    - edpm_upgrade_services
