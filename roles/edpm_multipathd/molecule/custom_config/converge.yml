@@ -18,5 +18,5 @@
 - name: Run the default converge playbook
   import_playbook: ../default/converge.yml
   vars:
-    edpm_multipathd_custom_config_dir: "."
+    edpm_multipathd_custom_config_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}"
     edpm_multipathd_custom_config_file: custom_multipath.conf
