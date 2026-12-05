@@ -1,154 +1,17 @@
 ---
-# Remove old container_manage units from /etc/systemd/system/ so they don't
-# shadow Quadlet-generated units in /run/systemd/generator/ (systemd precedence).
-# No daemon_reload here — quadlet.yml's daemon_reload picks up both changes at once.
-- name: Remove legacy container_manage units that shadow Quadlet
-  tags:
-    - upgrade  # to be removed when upgrade tasks handle this
-    - update
-    - telemetry
-  become: true
-  ansible.builtin.file:
-    path: "/etc/systemd/system/edpm_{{ item }}.service"
-    state: absent
-  loop: "{{ edpm_telemetry_enabled_exporters }}"
+# Copyright 2026 Red Hat, Inc.
+# All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may
+# not use this file except in compliance with the License. You may obtain
+# a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
 
-- name: Ensure new config directory exists
-  tags:
-    - update
-    - telemetry
-  become: true
-  ansible.builtin.file:
-    path: "{{ edpm_telemetry_config_dest }}"
-    state: directory
-    setype: "container_file_t"
-    owner: "{{ ansible_user | default(ansible_user_id) }}"
-    group: "{{ ansible_user | default(ansible_user_id) }}"
-    mode: "0755"
-
-- name: Check if old config directory exists
-  tags:
-    - update
-    - telemetry
-  ansible.builtin.stat:
-    path: "/var/lib/openstack/config/{{ edpm_telemetry_service_name }}"
-  register: edpm_telemetry_old_config_dir
-
-- name: Move config files from old location to new location
-  tags:
-    - update
-    - telemetry
-  become: true
-  when:
-    - edpm_telemetry_old_config_dir.stat.exists
-    - edpm_telemetry_old_config_dir.stat.isdir
-  block:
-    - name: Find config files in old location
-      ansible.builtin.find:
-        paths: "/var/lib/openstack/config/{{ edpm_telemetry_service_name }}"
-        file_type: file
-        recurse: true
-      register: edpm_telemetry_old_config_files
-
-    - name: Copy config files to new location
-      ansible.builtin.copy:
-        src: "{{ item.path }}"
-        dest: "{{ edpm_telemetry_config_dest }}/{{ item.path | regex_replace('^.*/config/' + edpm_telemetry_service_name + '/', '') }}"
-        remote_src: true
-        setype: "container_file_t"
-        mode: "0644"
-      loop: "{{ edpm_telemetry_old_config_files.files }}"
-      when:
-        - edpm_telemetry_old_config_files.files is defined
-        - edpm_telemetry_old_config_files.files | length > 0
-
-    - name: Remove old config directory
-      ansible.builtin.file:
-        path: "/var/lib/openstack/config/{{ edpm_telemetry_service_name }}"
-        state: absent
-
-- name: Check for openstack_network_exporter config
-  ansible.builtin.stat:
-    path: "{{ edpm_telemetry_config_dest }}/openstack_network_exporter.yaml"
-  register: openstack_network_exporter_config_yaml
-
-- name: Check that tls.crt exists
-  become: true
-  ansible.builtin.stat:
-    path: "{{ edpm_telemetry_certs }}/tls.crt"
-  register: tls_crt_stat
-  tags:
-    - update
-    - telemetry
-
-- name: Check that tls.key exists
-  become: true
-  ansible.builtin.stat:
-    path: "{{ edpm_telemetry_certs }}/tls.key"
-  register: tls_key_stat
-  tags:
-    - update
-    - telemetry
-
-# TODO(jwysogla): This section could probably be refactored to reuse a lot
-#                 of the ansible already present for node-exporter and
-#                 prometheus-exporter, since the deployment and configs
-#                 are very similar now.
-- name: Install openstack_network_operator if not present
-  become: true
-  block:
-    - name: Determine if cacert file exists
-      ansible.builtin.stat:
-        path: "{{ edpm_telemetry_cacerts }}/tls-ca-bundle.pem"
-      register: ca_bundle_stat_res
-
-    - name: Set cert existence facts for template
-      ansible.builtin.set_fact:
-        ca_bundle_exists: "{{ ca_bundle_stat_res.stat.exists }}"
-        tls_cert_exists: "{{ tls_crt_stat.stat.exists and tls_key_stat.stat.exists }}"
-
-    # NOTE(jwysogla): This shouldn't fail, we should always have the CA certs
-    # available when we have the server TLS certs. But check it just in case of
-    # some unexpected failure and fail early rather than the containers failing
-    # to start later.
-    - name: Fail when TLS certs exist without CA bundle
-      ansible.builtin.fail:
-        msg: >-
-          TLS certificates were found but the CA bundle is missing.
-          mTLS requires the CA bundle to verify client certificates.
-      when:
-        - tls_cert_exists | bool
-        - not (ca_bundle_exists | bool)
-
-    - name: Render openstack_network_exporter config
-      ansible.builtin.template:
-        src: "{{ item.src }}"
-        dest: "{{ edpm_telemetry_config_dest }}/{{ item.dest }}"
-        mode: 0644
-      loop:
-        - {"src": "config/openstack_network_exporter.yaml.j2", "dest": "openstack_network_exporter.yaml"}
-        - {"src": "config/web_config.yaml.j2", "dest": "web_config.yaml"}
-
-    - name: Set role path for template resolution
-      ansible.builtin.set_fact:
-        _edpm_telemetry_role_path: "{{ role_path }}"
-
-    # TODO(quadlet-migration): Remove use_quadlet flag once all services are migrated.
-    - name: Deploy openstack_network_exporter container
-      ansible.builtin.include_role:
-        name: osp.edpm.edpm_container_standalone
-      vars:
-        edpm_container_standalone_use_quadlet: true
-        edpm_container_standalone_service: "openstack_network_exporter"
-        edpm_service_name: "{{ edpm_telemetry_service_name }}"
-        edpm_container_standalone_quadlet_defs:
-          openstack_network_exporter: "{{ _edpm_telemetry_role_path }}/templates/quadlet/openstack_network_exporter.container.j2"
-
-- name: Remove unused ceilometer_prom_exporter configuration
-  become: true
-  ansible.builtin.file:
-    path: "{{ edpm_telemetry_config_dest }}/ceilometer_prom_exporter.yaml"
-    state: absent
-  tags:
-    - update
-    - telemetry
+# Tasks for 19.0.x minor_updates only
