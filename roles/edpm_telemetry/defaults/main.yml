@@ -16,7 +16,7 @@
 
 
 # All variables intended for modification should be placed in this file.
-# Service name this role manages
+# Service name this role can manages
 edpm_telemetry_service_name: telemetry
 # Directory in the ansibleEE container
 edpm_telemetry_config_src: "/var/lib/openstack/configs/{{ edpm_telemetry_service_name }}"
