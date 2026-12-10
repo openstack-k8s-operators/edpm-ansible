@@ -29,6 +29,26 @@
         grep -q "^node.session.auth.chap_algs = {{ edpm_iscsid_chap_algs }}" /etc/iscsi/iscsid.conf
       changed_when: false
 
+    - name: Verify the iscsid start timeout drop-in
+      become: true
+      ansible.builtin.command: |
+        grep -q '^TimeoutStartSec={{ edpm_iscsid_timeout_start_sec }}$' /etc/systemd/system/iscsid.service.d/90-edpm-iscsid.conf
+      changed_when: false
+
+    - name: Check systemd picked up the iscsid drop-in
+      become: true
+      ansible.builtin.command: systemctl show iscsid.service --property=DropInPaths --value
+      register: iscsid_dropin_paths
+      changed_when: false
+
+    - name: Assert systemd picked up the iscsid drop-in
+      ansible.builtin.assert:
+        that:
+          - "'90-edpm-iscsid.conf' in iscsid_dropin_paths.stdout"
+        fail_msg: >-
+          systemd did not pick up /etc/systemd/system/iscsid.service.d/90-edpm-iscsid.conf
+          (DropInPaths is '{{ iscsid_dropin_paths.stdout }}')
+
     - name: Ensure iscsid service is enabled and running
       ansible.builtin.include_tasks: "{{test_helper_dir}}/verify_systemd_unit.yaml"
       loop:

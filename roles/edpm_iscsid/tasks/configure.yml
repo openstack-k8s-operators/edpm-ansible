@@ -58,3 +58,27 @@
     insertafter: "^#node.session.auth.chap.algs"
   notify:
     - Restart the iscsid service
+
+- name: Ensure the iscsid systemd drop-in directory exists
+  become: true
+  ansible.builtin.file:
+    path: /etc/systemd/system/iscsid.service.d
+    state: directory
+    mode: "0755"
+
+- name: Allow longer start time for iscsid
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/iscsid.service.d/90-edpm-iscsid.conf
+    content: |
+      # This drop-in is managed by the edpm_iscsid role; local changes will
+      # be overwritten.
+      [Service]
+      # Starting with many iSCSI sessions can exceed the systemd default of
+      # 90 seconds, causing iscsid to be killed mid-start and all sessions
+      # to be reset.
+      TimeoutStartSec={{ edpm_iscsid_timeout_start_sec }}
+    mode: "0644"
+  register: _edpm_iscsid_systemd_dropin
+  notify:
+    - Restart the iscsid service

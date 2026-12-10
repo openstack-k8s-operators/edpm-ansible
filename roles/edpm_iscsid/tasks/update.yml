@@ -17,5 +17,11 @@
 - name: Ensure iscsid is running on the EDPM host
   ansible.builtin.include_tasks: install.yml
 
+# The update path must reconcile the configuration as well: the systemd
+# start timeout drop-in (OSPRH-39880) and the CHAP algorithms entry have to
+# be applied on nodes that were deployed or adopted before this fix.
+- name: Configure iscsid
+  ansible.builtin.include_tasks: configure.yml
+
 - name: Run iscsid
   ansible.builtin.include_tasks: run.yml
