@@ -24,7 +24,8 @@ Description=OpenStack Network Exporter container (EDPM)
 [Container]
 ContainerName=openstack_network_exporter
 Image={{ edpm_telemetry_openstack_network_exporter_image }}
-PublishPort=[{{ ctlplane_ip }}]:9105:9105
+Network=host
+Environment=OPENSTACK_NETWORK_EXPORTER_HTTP_LISTEN=[{{ ctlplane_ip }}]:9105
 PodmanArgs=--privileged
 LogDriver=journald
 {% if edpm_telemetry_healthcheck -%}
