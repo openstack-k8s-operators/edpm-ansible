@@ -14,4 +14,8 @@
 # License for the specific language governing permissions and limitations
 # under the License.
 
-# Tasks for 19.0.x minor_updates only
+- name: Prepare and migrate FRR configuration for updates
+  ansible.builtin.import_tasks: migrate_config.yml
+  tags:
+    - update
+    - frr
