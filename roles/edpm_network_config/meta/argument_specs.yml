@@ -107,7 +107,10 @@ argument_specs:
         default: false
       edpm_network_config_template:
         type: str
-        description: "Which settings template should be rendered."
+        description: >
+          Nmstate desired-state YAML (phase 2). With edpm_network_config_tool=nmstate, applied after
+          edpm_network_config_nmstate_sriov_pf_template when that is set. For os-net-config, the os-net-config
+          network config template.
         default: ""
       edpm_network_config_nmstate_device_map_file:
         type: str
@@ -116,6 +119,31 @@ argument_specs:
           (PCI ethernet NIC, SR-IOV VF, etc.), its current name, PCI address, MAC
           address, and bound kernel driver. Refreshed after a successful apply (nmstate tool path only).
         default: /var/lib/edpm-config/nmstate_device_map.yaml
+      edpm_network_config_nmstate_sriov_pf_template:
+        type: str
+        description: >
+          Operator-provided nmstate desired-state YAML for phase 1 (SR-IOV VF creation on PF).
+          Set ethernet.sr-iov.total-vfs only; per-VF vfs settings belong in
+          edpm_network_config_template (phase 2). Optional; when non-empty, applied before
+          phase 2 on the nmstate tool path. Not auto-derived from phase 2.
+        default: ""
+      edpm_network_config_nmstate_sriov_vf_wait:
+        type: bool
+        description: >
+          Operator-tunable. After phase 1, wait until sysfs sriov_numvfs matches total-vfs
+          in the SR-IOV phase-1 template.
+        default: true
+      edpm_network_config_nmstate_sriov_vf_wait_timeout:
+        type: int
+        description: >
+          Operator-tunable. Seconds to wait for SR-IOV VFs after phase 1 (must be >= 0).
+        default: 60
+      edpm_network_config_nmstate_sriov_vf_wait_delay:
+        type: int
+        description: >
+          Operator-tunable. Seconds between sriov_numvfs polls (must be >= 1).
+          retries = timeout / delay.
+        default: 2
       edpm_bond_interface_ovs_options:
         type: str
         description: "Binding options to be rendered in a template"
