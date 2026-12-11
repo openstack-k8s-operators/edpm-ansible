@@ -60,12 +60,36 @@
       changed_when: false
       failed_when: neutron_old_config_output.stdout != canonical_hostname
 
+    - name: Check if old cyborg.conf exists
+      ansible.builtin.stat:
+        path: "{{ edpm_pre_adoption_validation_old_cyborg_config }}"
+      register: cyborg_old_config_file
+
+    # NOTE: The cyborg agent has no application-level rename detection
+    # (unlike nova-compute, which refuses to start on a rename), so this
+    # validation is the only guard against adopting a node under a
+    # different hostname, which would leave the agent's device and agent
+    # records orphaned under the old name.
+    - name: Compare old cyborg service host to {{ canonical_hostname }}
+      when: cyborg_old_config_file.stat.exists
+      ansible.builtin.command:
+        cmd: >
+          python3 -c
+          "import configparser as c;
+          p = c.ConfigParser(strict=False);
+          p.read('{{ edpm_pre_adoption_validation_old_cyborg_config }}');
+          print(p['DEFAULT']['host'])"
+      register: cyborg_old_config_output
+      changed_when: false
+      failed_when: cyborg_old_config_output.stdout != canonical_hostname
+
     - name: Print validated information
       ansible.builtin.debug:
         msg:
           - "canonical_hostname: {{ canonical_hostname }}"
           - "old nova service host config: {{ nova_old_config_output.stdout | default('not found') }}"
           - "old neutron service host config: {{ neutron_old_config_output.stdout | default('not found') }}"
+          - "old cyborg service host config: {{ cyborg_old_config_output.stdout | default('not found') }}"
 
 - name: Check if hostname -f is consistent with the hostname in nova.conf {{ nova_old_config_output.stdout }}
   become: true
