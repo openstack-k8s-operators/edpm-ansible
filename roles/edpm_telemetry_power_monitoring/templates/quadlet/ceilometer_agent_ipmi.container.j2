@@ -35,7 +35,7 @@ LogDriver=journald
 HealthCmd=/openstack/healthcheck ipmi
 Volume=/var/lib/openstack/healthchecks/ceilometer_agent_ipmi:/openstack:ro,z
 {% endif -%}
-Exec=/usr/bin/ceilometer-polling --polling-namespaces ipmi --logfile /dev/stdout
+Exec=/usr/bin/ceilometer-polling --polling-namespaces ipmi --log-file /dev/stdout
 Environment=OS_ENDPOINT_TYPE=internal
 {% for vol in _ceilometer_ipmi_volumes -%}
 Volume={{ vol }}
