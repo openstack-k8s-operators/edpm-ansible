@@ -1,0 +1,35 @@
+# config_hash=
+[Unit]
+Description=Accelerator driver enablement (EDPM)
+{% if _edpm_accel_drivers_injector.before | length > 0 %}
+Before={{ _edpm_accel_drivers_injector.before | join(' ') }}
+{% endif %}
+
+[Container]
+ContainerName={{ _edpm_accel_drivers_injector.unit_name }}
+Image={{ _edpm_accel_drivers_image.Id }}
+Pull=never
+Network=host
+PodmanArgs=--privileged
+PodmanArgs=--pid=host
+LogDriver=journald
+{% for volume in _edpm_accel_drivers_injector.volumes %}
+Volume={{ volume }}
+{% endfor %}
+Label=managed_by=edpm_ansible
+Notify=healthy
+HealthCmd=test -d /sys/module/{{ _edpm_accel_drivers_injector_contract.module }} && test "$(cat /sys/module/{{ _edpm_accel_drivers_injector_contract.module }}/version)" = {{ _edpm_accel_drivers_module_info.version | quote }}
+HealthInterval=5s
+HealthRetries=12
+HealthOnFailure=kill
+
+[Service]
+ExecStartPre=/usr/bin/python3 {{ _edpm_accel_drivers_policy_path }}.py --spec-file {{ _edpm_accel_drivers_policy_path }}.json
+ExecStartPost=/usr/bin/python3 {{ _edpm_accel_drivers_policy_path }}.py --spec-file {{ _edpm_accel_drivers_policy_path }}.json --record-ready
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=84
+
+[Install]
+WantedBy=multi-user.target

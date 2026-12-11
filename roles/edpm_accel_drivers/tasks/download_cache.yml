@@ -4,6 +4,7 @@
   ansible.builtin.import_tasks: setup_config.yml
 
 - name: Download GPU drivers for enabled vendors
+  when: _edpm_accel_drivers_supply == 'package'
   ansible.builtin.include_tasks: download_driver.yml
   loop: "{{ _edpm_accel_drivers_enabled_vendors }}"
   loop_control:

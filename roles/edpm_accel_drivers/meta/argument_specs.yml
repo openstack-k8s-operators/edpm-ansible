@@ -5,12 +5,20 @@ argument_specs:
     description: |
       Installs and configures GPU accelerator drivers on RHEL systems.
       Supports installation of NVIDIA and AMD GPU drivers from repositories or custom URLs.
+      On bootc, validates prebuilt drivers and deploys supplied driver images with EDPM Quadlet services.
+      Driver images use their native entrypoint and do not require Kolla configuration.
       Uses a plugin-style architecture where new GPU vendors can be added via configuration.
     options:
       edpm_accel_drivers:
         type: dict
         description: Main configuration dictionary for GPU accelerator drivers
         options:
+          driver_supply:
+            type: str
+            choices: [package, image, container-injected]
+            description: >-
+              Explicit deployment route. Defaults to container-injected in bootc mode
+              and package in mutable hosts mode. Both modes support container injector.
           cache_dir:
             type: str
             default: "/var/cache/accel-drivers"
@@ -31,6 +39,37 @@ argument_specs:
                 type: int
                 default: 5
                 description: The number of retries for failed download tasks
+          bootc:
+            type: dict
+            description: Shared host acceptance policy for image-supplied drivers
+            options:
+              strict:
+                type: bool
+                default: true
+                description: >-
+                  Require an immutable driver image reference or local image ID;
+                  false permits development tags. Both settings retain required
+                  validation and report the injector as uncertified.
+              expected_kernel:
+                type: str
+                default: ""
+                description: Expected running kernel release; kernel_pin is rejected in image-supplied mode.
+              expected_image:
+                type: str
+                default: ""
+                description: Expected booted OS image reference, optionally pinned by digest; empty records identity only.
+              require_signed_module:
+                type: bool
+                default: true
+                description: Require nonempty modinfo sig_key metadata; this does not verify signing-key trust.
+              require_initramfs_payload:
+                type: bool
+                default: false
+                description: Require baked driver payloads in the initramfs; incompatible with container-injected supply.
+              report_path:
+                type: str
+                default: /var/lib/openstack/accel-drivers/bootc-report.json
+                description: Path for the artifact validation report, without a hardware or support certification claim.
           vendors:
             type: dict
             description: |
@@ -42,16 +81,50 @@ argument_specs:
                 type: dict
                 description: NVIDIA GPU driver configuration
                 options:
+                  expected_driver_version:
+                    type: str
+                    default: ""
+                    description: Expected modinfo version; empty accepts the version supplied by the selected artifact.
+                  injector:
+                    type: dict
+                    description: Native driver container service managed through edpm_container_standalone.
+                    options:
+                      image:
+                        type: str
+                        default: ""
+                        description: Supplied image reference pinned with @sha256 or a local sha256 image ID. No default vendor image.
+                      unit_name:
+                        type: str
+                        default: accel_driver_nvidia_gpu
+                        description: Container name; EDPM prefixes the generated systemd service with edpm_.
+                      volumes:
+                        type: list
+                        elements: str
+                        default: []
+                        description: Read-only source:destination:ro mounts approved by the image contract (loader and module trees remain protected).
+                      before:
+                        type: list
+                        elements: str
+                        default: [edpm_libvirt.target, edpm_nova_compute.service]
+                        description: Ordering references for the injector unit
+                  module:
+                    type: str
+                    default: nvidia
+                    description: Kernel module family to validate in image-supplied mode.
                   enabled:
                     type: bool
                     default: false
-                    description: Whether to install NVIDIA GPU drivers
+                    description: Participate in NVIDIA driver management/validation; false leaves existing services and drivers untouched.
                   denylist_modules:
                     type: list
                     elements: str
                     default:
                       - nouveau
-                    description: List of kernel modules to disable for NVIDIA GPU
+                    description: >-
+                      Modules intentionally disabled for NVIDIA GPU. Image-mode validation
+                      accepts booted module_blacklist or rd.driver.blacklist plus
+                      modprobe.blacklist instead of baked blacklist files. Include nouveau;
+                      include nvidia for static passthrough without a host-driver consumer.
                   repo:
                     type: dict
                     description: NVIDIA GPU repository configuration
@@ -108,16 +181,49 @@ argument_specs:
                 type: dict
                 description: AMD GPU driver configuration
                 options:
+                  expected_driver_version:
+                    type: str
+                    default: ""
+                    description: Expected modinfo version; empty accepts the version supplied by the selected artifact.
+                  injector:
+                    type: dict
+                    description: Native driver container service managed through edpm_container_standalone.
+                    options:
+                      image:
+                        type: str
+                        default: ""
+                        description: Supplied image reference pinned with @sha256 or a local sha256 image ID. No default vendor image.
+                      unit_name:
+                        type: str
+                        default: accel_driver_amd_gpu
+                        description: Container name; EDPM prefixes the generated systemd service with edpm_.
+                      volumes:
+                        type: list
+                        elements: str
+                        default: []
+                        description: Read-only source:destination:ro mounts approved by the image contract (loader and module trees remain protected).
+                      before:
+                        type: list
+                        elements: str
+                        default: [edpm_libvirt.target, edpm_nova_compute.service]
+                        description: Ordering references for the injector unit
+                  module:
+                    type: str
+                    default: amdgpu
+                    description: Kernel module family to validate in image-supplied mode.
                   enabled:
                     type: bool
                     default: false
-                    description: Whether to install AMD GPU drivers
+                    description: Participate in AMD driver management/validation; false leaves existing services and drivers untouched.
                   denylist_modules:
                     type: list
                     elements: str
                     default:
                       - amdgpu
-                    description: List of kernel modules to disable for AMD GPU
+                    description: >-
+                      Modules intentionally disabled for AMD GPU. Image-mode validation
+                      accepts booted blacklist kernel arguments instead of baked files.
+                      Remove amdgpu from this list when an injector or host workload needs it.
                   repo:
                     type: dict
                     description: AMD GPU repository configuration
@@ -195,7 +301,8 @@ argument_specs:
                   manage:
                     type: bool
                     default: false
-                    description: Whether to configure NVIDIA MIG (Multi-Instance GPU) partitioning
+                    description: Whether to configure NVIDIA MIG (Multi-Instance GPU) partitioning, including
+                      SR-IOV VF creation; false leaves existing configuration untouched.
                   geometries:
                     type: list
                     elements: str

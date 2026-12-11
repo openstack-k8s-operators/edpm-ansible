@@ -1,0 +1,114 @@
+---
+- name: Remove only the delegated scenario's fixtures
+  hosts: all
+  become: true
+  gather_facts: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Check fixture ownership before cleaning anything
+      ansible.builtin.stat:
+        path: "{{ accel_test_root }}/owner"
+      register: accel_test_owner
+
+    - name: Skip cleanup when the scenario did not create fixtures
+      ansible.builtin.meta: end_host
+      when: not accel_test_owner.stat.exists
+
+    - name: Verify the ownership marker
+      ansible.builtin.slurp:
+        src: "{{ accel_test_root }}/owner"
+      register: accel_test_owner_content
+
+    - name: Require this scenario's ownership marker
+      ansible.builtin.assert:
+        that:
+          - accel_test_owner_content.content | b64decode == 'edpm_accel_drivers/bootc_container'
+
+    - name: Check fixture ownership metadata
+      ansible.builtin.stat:
+        path: "{{ accel_test_root }}/ownership.yml"
+      register: accel_test_ownership
+
+    - name: Stop the dummy service
+      ansible.builtin.systemd:
+        name: "edpm_{{ accel_test_name }}.service"
+        state: stopped
+      failed_when: false
+
+    - name: Remove the dummy Quadlet
+      ansible.builtin.file:
+        path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container"
+        state: absent
+      register: accel_test_removed
+
+    - name: Remove the scenario-owned startup policy files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/systemd/system/edpm_{{ accel_test_name }}.service.d/99-module-policy-test.conf"
+        - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-policy.py"
+        - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-policy.json"
+        - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-loaded.json"
+        - "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/99-edpm-accel-failure.conf"
+        - "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/90-dummy-module.conf"
+        - "/run/edpm-accel-drivers/edpm_{{ accel_test_name }}.allow"
+      register: accel_test_policy_removed
+
+    - name: Remove empty scenario-owned Quadlet directories
+      ansible.builtin.command:
+        argv: [rmdir, "{{ item }}"]
+      loop:
+        - "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d"
+      register: accel_test_removed_directories
+      changed_when: accel_test_removed_directories.rc == 0
+      failed_when: false
+
+    - name: Reload systemd after removing the test service
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: accel_test_removed is changed or accel_test_policy_removed is changed
+
+    - name: Remove the dummy container if retained
+      ansible.builtin.command:
+        argv: [podman, rm, --force, --ignore, "{{ accel_test_name }}"]
+      register: accel_test_rm
+      changed_when: accel_test_rm.stdout | length > 0
+
+    - name: Remove a test-created initramfs only
+      when: accel_test_ownership.stat.exists
+      block:
+        - name: Read recorded ownership
+          ansible.builtin.include_vars: "{{ accel_test_root }}/ownership.yml"
+
+        - name: Remove the owned initramfs fixture
+          ansible.builtin.file:
+            path: "{{ accel_test_initramfs }}"
+            state: absent
+          when: accel_test_created_initramfs | bool
+
+    - name: Find images built by this scenario
+      ansible.builtin.find:
+        paths: "{{ accel_test_root }}"
+        patterns: image-*
+      register: accel_test_image_files
+
+    - name: Read the owned image IDs
+      ansible.builtin.slurp:
+        src: "{{ item.path }}"
+      loop: "{{ accel_test_image_files.files }}"
+      register: accel_test_owned_images
+
+    - name: Remove unused dummy images without forcing shared-image removal
+      ansible.builtin.command:
+        argv: [podman, rmi, "{{ item.content | b64decode | trim }}"]
+      loop: "{{ accel_test_owned_images.results }}"
+      register: accel_test_rmi
+      changed_when: accel_test_rmi.rc == 0
+      failed_when: false
+
+    - name: Remove the owned fixture workspace
+      ansible.builtin.file:
+        path: "{{ accel_test_root }}"
+        state: absent

@@ -1,0 +1,423 @@
+---
+- name: Verify driver service lifecycle and validation boundaries
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars.yml
+  vars:
+    ansible_local:
+      bootc: true
+  environment:
+    PATH: "{{ accel_test_root }}/bin:{{ lookup('env', 'PATH') }}"
+    PYTHONPATH: "{{ accel_test_root }}/python"
+    EDPM_ACCEL_TEST_UNIT: "{{ accel_test_name }}"
+  tasks:
+    - name: Load fixture image IDs
+      ansible.builtin.include_vars: "{{ accel_test_root }}/images.yml"
+
+    - name: Read the deployed Quadlet
+      ansible.builtin.slurp:
+        src: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container"
+      register: accel_test_quadlet
+
+    - name: Check the native-image service contract
+      ansible.builtin.assert:
+        that:
+          - "'PodmanArgs=--privileged' in content"
+          - "'Before=edpm_accel_test_consumer.service' in content"
+          - "'WantedBy=multi-user.target' in content"
+          - "'Notify=healthy' in content"
+          - "'ExecStartPre=/usr/bin/python3 ' in content"
+          - "'ExecStartPost=/usr/bin/python3 ' in content"
+          - "'--record-ready' in content"
+          - "'Exec=' not in content"
+          - "'kolla' not in content | lower"
+          - "'config.json' not in content"
+          - content is search('(?m)^# config_hash=.*$')
+      vars:
+        content: "{{ accel_test_quadlet.content | b64decode }}"
+
+    - name: Inspect the initial running container
+      ansible.builtin.command:
+        argv: [podman, inspect, "{{ accel_test_name }}"]
+      register: accel_test_initial_container
+      changed_when: false
+
+    - name: Exercise automatic runtime dispatch with synthetic driver metadata
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - "{{ accel_test_root }}/dummy_module_policy.py"
+          - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-policy.py"
+          - --spec-file
+          - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-policy.json"
+          - --exec-tool
+          - nvidia-smi
+          - --query-gpu=driver_version
+          - --format=csv,noheader
+      register: accel_test_dispatched_tool
+      changed_when: false
+      failed_when: accel_test_dispatched_tool.stdout != '1.0'
+
+    - name: Reapply the identical role configuration
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+      vars:
+        edpm_accel_drivers: "{{ accel_test_config }}"
+
+    - name: Inspect the unchanged running container
+      ansible.builtin.command:
+        argv: [podman, inspect, "{{ accel_test_name }}"]
+      register: accel_test_repeated_container
+      changed_when: false
+
+    - name: Assert unchanged configuration does not restart the service
+      ansible.builtin.assert:
+        that:
+          - initial.Id == repeated.Id
+          - initial.State.StartedAt == repeated.State.StartedAt
+          - repeated.State.Running
+          - repeated.State.Health.Status == 'healthy'
+      vars:
+        initial: "{{ (accel_test_initial_container.stdout | from_json) | first }}"
+        repeated: "{{ (accel_test_repeated_container.stdout | from_json) | first }}"
+
+    - name: Revalidate a changed policy without restarting the injector
+      block:
+        - name: Extend only the fixture's effective module policy
+          ansible.builtin.copy:
+            dest: "{{ accel_test_root }}/bin/modprobe"
+            mode: '0755'
+            content: |
+              #!/bin/sh
+              test "$*" = '--showconfig' || exit 1
+              printf 'blacklist nouveau\nblacklist edpm_test_unused_module\n'
+
+        - name: Apply changed desired policy with the same immutable image
+          ansible.builtin.include_role:
+            name: osp.edpm.edpm_accel_drivers
+          vars:
+            edpm_accel_drivers: >-
+              {{ accel_test_config | combine({'vendors': {'nvidia_gpu': {
+                   'denylist_modules': ['nouveau', 'edpm_test_unused_module']}}}, recursive=true) }}
+
+        - name: Inspect the injector after policy-only revalidation
+          ansible.builtin.command:
+            argv: [podman, inspect, "{{ accel_test_name }}"]
+          register: accel_test_policy_container
+          changed_when: false
+
+        - name: Require policy-only changes to preserve the live injector
+          ansible.builtin.assert:
+            that:
+              - original.Id == current.Id
+              - original.State.StartedAt == current.State.StartedAt
+          vars:
+            original: "{{ (accel_test_initial_container.stdout | from_json) | first }}"
+            current: "{{ (accel_test_policy_container.stdout | from_json) | first }}"
+      always:
+        - name: Restore the fixture's original module policy
+          ansible.builtin.copy:
+            dest: "{{ accel_test_root }}/bin/modprobe"
+            mode: '0755'
+            content: |
+              #!/bin/sh
+              test "$*" = '--showconfig' || exit 1
+              printf 'blacklist nouveau\n'
+
+    - name: Prepare a conflicting injector identity without changing the service
+      ansible.builtin.copy:
+        content: >-
+          {{ _edpm_accel_drivers_policy_spec | combine(
+             {'injector': {'image': accel_test_images.updated}}, recursive=true) | to_nice_json }}
+        dest: "{{ accel_test_root }}/conflicting-policy.json"
+        mode: '0600'
+
+    - name: Exercise the loaded-module update gate with synthetic metadata
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - "{{ accel_test_root }}/dummy_module_policy.py"
+          - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-policy.py"
+          - --spec-file
+          - "{{ accel_test_root }}/conflicting-policy.json"
+      register: accel_test_loaded_rejection
+      changed_when: false
+      failed_when: false
+
+    - name: Require rejection of the changed identity with a loaded module
+      ansible.builtin.assert:
+        that:
+          - accel_test_loaded_rejection.rc == 1
+          - "'already loaded' in (accel_test_loaded_rejection.stdout | from_json).errors | join(' ')"
+
+    - name: Inspect the original container after the rejected update
+      ansible.builtin.command:
+        argv: [podman, inspect, "{{ accel_test_name }}"]
+      register: accel_test_rejected_container
+      changed_when: false
+
+    - name: Require the rejected update to preserve the original container
+      ansible.builtin.assert:
+        that:
+          - original.Id == after_rejection.Id
+          - original.State.StartedAt == after_rejection.State.StartedAt
+      vars:
+        original: "{{ (accel_test_initial_container.stdout | from_json) | first }}"
+        after_rejection: "{{ (accel_test_rejected_container.stdout | from_json) | first }}"
+
+    - name: Check the generated boot activation link
+      ansible.builtin.stat:
+        path: "/run/systemd/generator/multi-user.target.wants/edpm_{{ accel_test_name }}.service"
+      register: accel_test_activation
+
+    - name: Assert the driver will be started at boot
+      ansible.builtin.assert:
+        that:
+          - accel_test_activation.stat.islnk | default(false)
+
+    - name: Verify negative configuration cases before touching the service
+      ansible.builtin.include_tasks: reject.yml
+      loop:
+        - override:
+            kernel_pin: {enabled: true, version: '6.12.0-test'}
+          message: kernel_pin is unavailable
+        - override:
+            bootc: {expected_kernel: wrong-kernel}
+          message: Expected kernel
+        - override:
+            vendors: {nvidia_gpu: {injector: {image: ''}}}
+          message: Configure vendors.nvidia_gpu.injector.image
+        - override:
+            vendors: {nvidia_gpu: {injector: {image: 'localhost/driver:latest'}}}
+          message: Configure vendors.nvidia_gpu.injector.image
+        - override:
+            vendors: {nvidia_gpu: {expected_driver_version: '99.0'}}
+          message: Invalid driver artifact
+        - override:
+            bootc: {require_initramfs_payload: true}
+          message: Configure vendors.nvidia_gpu.injector.image
+        - override:
+            vendors: {nvidia_gpu: {injector: {unit_name: other_accel_driver}}}
+          message: An existing driver service has a container outside the requested vendor set
+        - override:
+            vendors:
+              nvidia_gpu:
+                custom_url: {url: 'https://example.invalid/driver.run'}
+          message: Image mode cannot host runtime module builds
+      loop_control:
+        loop_var: accel_test_rejection
+        label: "{{ accel_test_rejection.message }}"
+
+    - name: Check the competing-module fixture namespace
+      ansible.builtin.stat:
+        path: /usr/lib/modules/edpm-accel-driver-molecule
+      register: accel_test_competing_path
+
+    - name: Require an unused competing-module fixture path
+      ansible.builtin.assert:
+        that:
+          - not accel_test_competing_path.stat.exists
+
+    - name: Prove a second host driver is rejected before restarting
+      block:
+        - name: Create a competing module fixture directory
+          ansible.builtin.file:
+            path: /usr/lib/modules/edpm-accel-driver-molecule
+            state: directory
+            mode: '0755'
+
+        - name: Create an inert competing module payload
+          ansible.builtin.copy:
+            content: dummy payload, never loaded
+            dest: /usr/lib/modules/edpm-accel-driver-molecule/nvidia.ko
+            mode: '0644'
+
+        - name: Require rejection of the competing payload
+          ansible.builtin.include_tasks: reject.yml
+          vars:
+            accel_test_rejection:
+              override: {}
+              message: Driver supplied outside the OS image
+      always:
+        - name: Remove the owned competing payload
+          ansible.builtin.file:
+            path: /usr/lib/modules/edpm-accel-driver-molecule
+            state: absent
+
+    - name: Read failure-time boot inhibition
+      ansible.builtin.slurp:
+        src: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/99-edpm-accel-failure.conf"
+      register: accel_test_boot_inhibition
+
+    - name: Check the current-boot service exemption
+      ansible.builtin.stat:
+        path: "/run/edpm-accel-drivers/edpm_{{ accel_test_name }}.allow"
+      register: accel_test_boot_exemption
+
+    - name: Verify deployment failures only inhibit subsequent boots
+      ansible.builtin.assert:
+        that:
+          - accel_test_boot_exemption.stat.exists
+          - "'WantedBy=\n' in (accel_test_boot_inhibition.content | b64decode)"
+          - "'ConditionPathExists=/run/edpm-accel-drivers/' in (accel_test_boot_inhibition.content | b64decode)"
+
+    - name: Retry the valid configuration without changing the driver image
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+      vars:
+        edpm_accel_drivers: "{{ accel_test_config }}"
+
+    - name: Inspect the injector after failure recovery
+      ansible.builtin.command:
+        argv: [podman, inspect, "{{ accel_test_name }}"]
+      register: accel_test_recovered_container
+      changed_when: false
+
+    - name: Verify cleanup and retry did not restart the running injector
+      ansible.builtin.assert:
+        that:
+          - original.Id == recovered.Id
+          - original.State.StartedAt == recovered.State.StartedAt
+          - recovered.State.Running
+      vars:
+        original: "{{ (accel_test_initial_container.stdout | from_json) | first }}"
+        recovered: "{{ (accel_test_recovered_container.stdout | from_json) | first }}"
+
+    - name: Inspect restored boot activation
+      ansible.builtin.stat:
+        path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/99-edpm-accel-failure.conf"
+      register: accel_test_restored_boot
+
+    - name: Require successful validation to remove failure inhibition
+      ansible.builtin.assert:
+        that:
+          - not accel_test_restored_boot.stat.exists
+
+    - name: Reject disabled vendors without changing injector boot activation
+      ansible.builtin.include_tasks: reject.yml
+      vars:
+        accel_test_rejection:
+          override:
+            driver_supply: "{{ accel_test_disabled_supply.driver_supply }}"
+            vendors:
+              nvidia_gpu: {enabled: false}
+              amd_gpu: {enabled: false}
+            bootc:
+              strict: "{{ accel_test_disabled_supply.strict }}"
+          message: No vendors are enabled
+      loop:
+        - {driver_supply: container-injected, strict: true}
+        - {driver_supply: container-injected, strict: false}
+        - {driver_supply: image, strict: true}
+        - {driver_supply: image, strict: false}
+      loop_control:
+        loop_var: accel_test_disabled_supply
+
+    - name: Inspect boot activation after no-vendor rejection
+      ansible.builtin.stat:
+        path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/99-edpm-accel-failure.conf"
+      register: accel_test_no_vendor_gate
+
+    - name: Require no boot-cleanup gate for missing vendors
+      ansible.builtin.assert:
+        that: not accel_test_no_vendor_gate.stat.exists
+
+    - name: Inspect the injector after disabled-vendor runs
+      ansible.builtin.command:
+        argv: [podman, inspect, "{{ accel_test_name }}"]
+      register: accel_test_disabled_container
+      changed_when: false
+
+    - name: Require disabled-vendor runs to leave the existing injector unchanged
+      ansible.builtin.assert:
+        that:
+          - before_disabled.Id == after_disabled.Id
+          - before_disabled.State.StartedAt == after_disabled.State.StartedAt
+          - after_disabled.State.Running
+      vars:
+        before_disabled: "{{ (accel_test_recovered_container.stdout | from_json) | first }}"
+        after_disabled: "{{ (accel_test_disabled_container.stdout | from_json) | first }}"
+
+    - name: Change the immutable driver image
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+      vars:
+        edpm_accel_drivers: >-
+          {{ accel_test_config | combine({'vendors': {'nvidia_gpu': {
+               'expected_driver_version': '2.0',
+               'injector': {'image': accel_test_images.updated}}}}, recursive=true) }}
+
+    - name: Inspect the updated container
+      ansible.builtin.command:
+        argv: [podman, inspect, "{{ accel_test_name }}"]
+      register: accel_test_updated_container
+      changed_when: false
+
+    - name: Assert the changed image recreates a healthy container
+      ansible.builtin.assert:
+        that:
+          - initial.Id != updated.Id
+          - updated.State.Running
+          - updated.State.Health.Status == 'healthy'
+          - updated.Image | regex_replace('^sha256:', '') == accel_test_images.updated | regex_replace('^sha256:', '')
+      vars:
+        initial: "{{ (accel_test_initial_container.stdout | from_json) | first }}"
+        updated: "{{ (accel_test_updated_container.stdout | from_json) | first }}"
+
+    - name: Restart through systemd to emulate the boot service lifecycle
+      ansible.builtin.systemd:
+        name: "edpm_{{ accel_test_name }}.service"
+        state: restarted
+
+    - name: Verify the native entrypoint ran after restart
+      ansible.builtin.command:
+        argv: [podman, exec, "{{ accel_test_name }}", cat, /run/edpm-driver-ready]
+      register: accel_test_ready
+      changed_when: false
+      failed_when: accel_test_ready.stdout != '2.0'
+
+    - name: Read the artifact report and service state
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - "{{ accel_test_root }}/report.json"
+        - "{{ edpm_container_state_file }}"
+        - "{{ accel_test_root }}/cmdline"
+        - /proc/cmdline
+      register: accel_test_reports
+
+    - name: Verify artifact identity, EDPM tracking, and unchanged kernel arguments
+      ansible.builtin.assert:
+        that:
+          - report.driver_supply == 'container-injected'
+          - not report.certified
+          - not report.image_mode_native
+          - report.modules.nvidia.version == '2.0'
+          - report.injectors.nvidia_gpu.reference == accel_test_images.updated
+          - report.injectors.nvidia_gpu.loaded_identity.version == '2.0'
+          - report.injectors.nvidia_gpu.loaded_identity.module == 'nvidia'
+          - report.injectors.nvidia_gpu.contract.module == 'nvidia'
+          - report.injectors.nvidia_gpu.userspace_source == 'container'
+          - report.injectors.nvidia_gpu.loaded_identity.userspace_source == 'container'
+          - report.module_policy.vendors.nvidia_gpu.errors | length == 0
+          - report.module_policy.vendors.nvidia_gpu.desired.nvidia_gpu == ['nouveau']
+          - "'nvidia' in report.module_policy.vendors.nvidia_gpu.required_modules"
+          - "state.services['accel-drivers'].containers == [accel_test_name]"
+          - accel_test_reports.results[2].content == accel_test_reports.results[3].content
+      vars:
+        report: "{{ accel_test_reports.results[0].content | b64decode | from_json }}"
+        state: "{{ accel_test_reports.results[1].content | b64decode | from_yaml }}"
+
+    - name: Verify bootc download caching does not fetch installers
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+        tasks_from: download_cache.yml
+      vars:
+        edpm_accel_drivers:
+          vendors:
+            nvidia_gpu:
+              enabled: true
+              custom_url:
+                url: https://example.invalid/must-not-download.run

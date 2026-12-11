@@ -1,0 +1,36 @@
+---
+- name: Inspect the EDPM deployment registry
+  become: true
+  ansible.builtin.stat:
+    path: "{{ edpm_container_state_file | default('/var/lib/edpm-config/deployed_services.yaml') }}"
+    get_checksum: false
+    get_mime: false
+  register: _edpm_accel_drivers_failure_registry_stat
+  when: _edpm_accel_drivers_failure_include_registered | default(false) | bool
+
+- name: Read registered accelerator injector names
+  become: true
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file | default('/var/lib/edpm-config/deployed_services.yaml') }}"
+  register: _edpm_accel_drivers_failure_registry
+  when:
+    - _edpm_accel_drivers_failure_include_registered | default(false) | bool
+    - _edpm_accel_drivers_failure_registry_stat.stat.exists | default(false)
+
+- name: Select known injector unit names for cleanup
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_failure_unit_names: >-
+      {{ (((_edpm_accel_drivers_registered_state.services.get('accel-drivers', {}).get('containers', [])
+            if _edpm_accel_drivers_failure_include_registered | default(false) | bool else []) +
+           (_edpm_accel_drivers_failure_targets | default([]))) | unique | list) }}
+  vars:
+    _edpm_accel_drivers_registered_state: >-
+      {{ (_edpm_accel_drivers_failure_registry.content | default('') |
+          b64decode | from_yaml) | default({'services': {}}, true) }}
+
+- name: Disable subsequent boots of each known injector
+  ansible.builtin.include_tasks: disable_boot_unit.yml
+  loop: "{{ _edpm_accel_drivers_failure_unit_names }}"
+  loop_control:
+    loop_var: _edpm_accel_drivers_failure_unit
+    label: "{{ _edpm_accel_drivers_failure_unit }}"

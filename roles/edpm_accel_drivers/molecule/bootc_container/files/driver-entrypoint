@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+cat /driver-version > /run/edpm-driver-ready
+trap 'exit 0' TERM INT
+while :; do
+    sleep 5 &
+    wait "$!"
+done

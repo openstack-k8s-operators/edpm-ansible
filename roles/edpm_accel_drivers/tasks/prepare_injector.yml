@@ -1,0 +1,320 @@
+---
+- name: Select the current vendor injector configuration
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_injector: "{{ _edpm_accel_drivers_config.vendors[vendor_name].injector }}"
+
+- name: Validate the current vendor injector unit name
+  ansible.builtin.assert:
+    that:
+      - vendor_name in _edpm_accel_drivers_enabled_vendors
+      - _edpm_accel_drivers_injector.unit_name is match('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')
+      - _edpm_accel_drivers_injector.unit_name == _edpm_accel_drivers_injector.unit_name | trim
+      - not _edpm_accel_drivers_injector.unit_name.startswith('edpm_')
+
+- name: Select the vendor module expectation
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_expected_module: >-
+      {{ _edpm_accel_drivers_config.vendors[vendor_name].module }}
+
+- name: Require single-line Quadlet settings
+  ansible.builtin.assert:
+    that:
+      - "'\n' not in item"
+      - "'\r' not in item"
+      - "'%' not in item"
+  loop: "{{ _edpm_accel_drivers_injector.volumes }}"
+
+- name: Validate ordering reference syntax
+  ansible.builtin.assert:
+    that:
+      - item is match('^[a-zA-Z0-9_@.-]+[.](service|target)$')
+      - item != 'edpm_' ~ _edpm_accel_drivers_injector.unit_name ~ '.service'
+      - "'\n' not in item"
+      - "'\r' not in item"
+  loop: "{{ _edpm_accel_drivers_injector.before }}"
+
+- name: Check for competing host module payloads
+  ansible.builtin.find:
+    paths: /usr/lib/modules
+    patterns: "{{ _edpm_accel_drivers_expected_module }}*.ko*"
+    recurse: true
+    file_type: any
+  register: _edpm_accel_drivers_host_modules
+
+- name: Read existing EDPM driver service ownership
+  become: true
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file | default('/var/lib/edpm-config/deployed_services.yaml') }}"
+  register: _edpm_accel_drivers_previous_services
+  failed_when: false
+
+- name: Require retirement of an old injector before renaming it
+  vars:
+    _edpm_accel_drivers_previous_state: >-
+      {{ (_edpm_accel_drivers_previous_services.content | default('') |
+          b64decode | from_yaml) | default({'services': {}}, true) }}
+  ansible.builtin.assert:
+    that:
+      - >-
+        _edpm_accel_drivers_previous_state.services.get('accel-drivers', {}).get('containers', []) |
+        difference(_edpm_accel_drivers_injector_unit_names) | length == 0
+    fail_msg: >-
+      An existing driver service has a container outside the requested vendor set. Drain workloads
+      and retire its Quadlet and EDPM service-state entry before renaming the
+      injector. Each requested vendor must keep its own distinct loader identity.
+
+- name: Require exclusive injector container-name ownership
+  vars:
+    _edpm_accel_drivers_previous_state: >-
+      {{ (_edpm_accel_drivers_previous_services.content | default('') |
+          b64decode | from_yaml) | default({'services': {}}, true) }}
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_injector.unit_name not in (item.value.containers | default([], true))
+    fail_msg: "The requested injector container name belongs to EDPM service {{ item.key }}."
+  loop: "{{ _edpm_accel_drivers_previous_state.services | default({}) | dict2items }}"
+  when: item.key != 'accel-drivers'
+
+- name: Inspect only the requested injector Quadlet path
+  become: true
+  ansible.builtin.stat:
+    path: "{{ edpm_container_standalone_quadlet_dir | default('/etc/containers/systemd') }}/edpm_{{ _edpm_accel_drivers_injector.unit_name }}.container"
+  register: _edpm_accel_drivers_existing_quadlet
+
+- name: Require a regular owned Quadlet target
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_existing_quadlet.stat.isreg | default(false)
+      - not _edpm_accel_drivers_existing_quadlet.stat.islnk | default(false)
+  when: _edpm_accel_drivers_existing_quadlet.stat.exists
+
+- name: Read only the requested existing injector Quadlet
+  become: true
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_standalone_quadlet_dir | default('/etc/containers/systemd') }}/edpm_{{ _edpm_accel_drivers_injector.unit_name }}.container"
+  register: _edpm_accel_drivers_existing_quadlet_content
+  when: _edpm_accel_drivers_existing_quadlet.stat.exists
+
+- name: Preserve a Quadlet owned by another role
+  ansible.builtin.assert:
+    that:
+      - >-
+        (_edpm_accel_drivers_existing_quadlet_content.content | b64decode) is
+        search('(?m)^Description=Accelerator driver enablement [(]EDPM[)][ \t]*$')
+      - >-
+        (_edpm_accel_drivers_existing_quadlet_content.content | b64decode) is
+        search('(?m)^Label=managed_by=edpm_ansible[ \t]*$')
+    fail_msg: The requested injector Quadlet already belongs to another owner; choose a distinct unit_name.
+  when: _edpm_accel_drivers_existing_quadlet.stat.exists
+
+- name: Inspect static files that could shadow only this injector unit
+  become: true
+  ansible.builtin.stat:
+    path: "{{ item }}/edpm_{{ _edpm_accel_drivers_injector.unit_name }}.service"
+  loop: [/etc/systemd/system, /usr/lib/systemd/system]
+  register: _edpm_accel_drivers_static_unit
+
+- name: Preserve static units outside the injector Quadlet lifecycle
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists
+    fail_msg: A static unit shadows the requested injector service; retire it through its owner or choose a distinct unit_name.
+  loop: "{{ _edpm_accel_drivers_static_unit.results }}"
+
+- name: Remember the ownership-checked vendor injector for failure cleanup
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_failure_injectors: >-
+      {{ _edpm_accel_drivers_failure_injectors | combine({vendor_name: _edpm_accel_drivers_injector.unit_name}) }}
+
+- name: Validate the ownership-checked vendor injector
+  block:
+    - name: Validate the current vendor injector declaration
+      ansible.builtin.assert:
+        that:
+          - vendor_name in _edpm_accel_drivers_enabled_vendors
+          - _edpm_accel_drivers_injector.image | length > 0
+          - _edpm_accel_drivers_injector.image is match('^[a-zA-Z0-9_./:@+-]+$')
+          - _edpm_accel_drivers_injector.unit_name is match('^[a-zA-Z0-9][a-zA-Z0-9_-]*$')
+          - not _edpm_accel_drivers_injector.unit_name.startswith('edpm_')
+          - not _edpm_accel_drivers_config.bootc.require_initramfs_payload | bool
+          - >-
+            not _edpm_accel_drivers_config.bootc.strict | bool or
+            _edpm_accel_drivers_injector.image is
+            match('^([^ ]+@)?sha256:[a-f0-9]{64}$')
+        fail_msg: >-
+          Configure vendors.{{ vendor_name }}.injector.image (ref@sha256:digest or a
+          local sha256 image ID) with a compatible native loader contract for
+          {{ _edpm_accel_drivers_uname.stdout }}. Container-supplied modules
+          cannot be required in the host initramfs.
+
+    - name: Require an OS without a competing driver
+      ansible.builtin.assert:
+        that:
+          - _edpm_accel_drivers_host_modules.matched == 0
+        fail_msg: >-
+          Driver supplied outside the OS image, but the image carries one too:
+          {{ _edpm_accel_drivers_host_modules.files | map(attribute='path') | list }}.
+          Remove the competing driver at image build time.
+
+    - name: Validate bootc initramfs cleanliness
+      ansible.builtin.include_tasks: validate_initramfs.yml
+      vars:
+        _edpm_accel_drivers_module: "{{ _edpm_accel_drivers_expected_module }}"
+      when: _edpm_accel_drivers_bootc | bool
+
+    - name: Check whether the driver image is cached
+      become: true
+      ansible.builtin.command:
+        argv: [podman, image, exists, "{{ _edpm_accel_drivers_injector.image }}"]
+      register: _edpm_accel_drivers_cached_image
+      changed_when: false
+      failed_when: _edpm_accel_drivers_cached_image.rc not in [0, 1]
+      check_mode: false
+
+    - name: Require a cached image for check mode inspection
+      ansible.builtin.assert:
+        that:
+          - _edpm_accel_drivers_cached_image.rc == 0
+        fail_msg: Cache the driver image with Podman before running check mode.
+      when: ansible_check_mode
+
+    - name: Pull the provided driver image
+      become: true
+      ansible.builtin.command:
+        argv: [podman, pull, "{{ _edpm_accel_drivers_injector.image }}"]
+      when: _edpm_accel_drivers_cached_image.rc == 1
+      changed_when: true
+
+    - name: Inspect the resolved driver image
+      become: true
+      ansible.builtin.command:
+        argv: [podman, image, inspect, "{{ _edpm_accel_drivers_injector.image }}"]
+      register: _edpm_accel_drivers_image_inspect
+      changed_when: false
+      check_mode: false
+
+    - name: Pin the deployed container to the inspected image ID
+      ansible.builtin.set_fact:
+        _edpm_accel_drivers_image: "{{ (_edpm_accel_drivers_image_inspect.stdout | from_json) | first }}"
+
+    - name: Require an immutable resolved image identity
+      ansible.builtin.assert:
+        that:
+          - _edpm_accel_drivers_image.Id is match('^(sha256:)?[a-f0-9]{64}$')
+
+    - name: Inspect the image-owned native loader contract
+      become: true
+      vars:
+        _edpm_accel_drivers_native_config: "{{ _edpm_accel_drivers_image.Config | default({}, true) }}"
+        _edpm_accel_drivers_image_labels: >-
+          {{ _edpm_accel_drivers_image.Labels | default(_edpm_accel_drivers_native_config.Labels | default({}, true), true) }}
+        _edpm_accel_drivers_contract_input:
+          Config:
+            Entrypoint: "{{ _edpm_accel_drivers_native_config.Entrypoint | default([], true) }}"
+            Cmd: "{{ _edpm_accel_drivers_native_config.Cmd | default([], true) }}"
+            Labels:
+              io.openstack.edpm.accel-drivers: "{{ _edpm_accel_drivers_image_labels.get('io.openstack.edpm.accel-drivers', '') }}"
+      ansible.builtin.script:
+        cmd: >-
+          module_policy.py --image-json {{ _edpm_accel_drivers_contract_input | to_json | quote }}
+          --module {{ _edpm_accel_drivers_expected_module | quote }}
+          --vendor {{ vendor_name | quote }}
+        executable: /usr/bin/python3
+      register: _edpm_accel_drivers_contract_result
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Require a compatible image-owned loader contract
+      ansible.builtin.assert:
+        that:
+          - _edpm_accel_drivers_contract_result.rc == 0
+          - _edpm_accel_drivers_contract_result.stdout | default('') is match('^\s*\{')
+        fail_msg: >-
+          Invalid native loader contract: {{ _edpm_accel_drivers_contract_result.stdout | default('') }}.
+          Supply the io.openstack.edpm.accel-drivers version-1 image label;
+          the role validates loader expectations instead of configuring an arbitrary entrypoint.
+
+    - name: Record the validated image-owned loader contract
+      ansible.builtin.set_fact:
+        _edpm_accel_drivers_injector_contract: "{{ (_edpm_accel_drivers_contract_result.stdout | from_json).contract }}"
+
+    - name: Require read-only explicit bind mounts
+      vars:
+        _edpm_accel_drivers_container_modules: >-
+          {{ _edpm_accel_drivers_injector_contract.module_root.rstrip('/') ~ '/lib/modules' }}
+      ansible.builtin.assert:
+        that:
+          - item is match('^/[^:]+:/[^:]+:ro$')
+          - item.split(':')[1] in _edpm_accel_drivers_injector_contract.mount_targets
+          - item.split(':')[1] not in ['/', '/usr', '/usr/lib', '/lib', '/usr/lib/modules', '/lib/modules']
+          - not item.split(':')[1].startswith('/usr/lib/modules/')
+          - not item.split(':')[1].startswith('/lib/modules/')
+          - "'..' not in item.split(':')[1].split('/')"
+          - item.split(':')[1] != _edpm_accel_drivers_container_modules
+          - not item.split(':')[1].startswith(_edpm_accel_drivers_container_modules ~ '/')
+          - not _edpm_accel_drivers_container_modules.startswith(item.split(':')[1].rstrip('/') ~ '/')
+        fail_msg: Driver containers load their own modules; host mounts must be read-only.
+      loop: "{{ _edpm_accel_drivers_injector.volumes }}"
+
+    - name: Validate prebuilt modules inside the driver image
+      ansible.builtin.include_tasks: validate_module.yml
+      vars:
+        _edpm_accel_drivers_module: "{{ _edpm_accel_drivers_expected_module }}"
+        _edpm_accel_drivers_module_root: "{{ _edpm_accel_drivers_injector_contract.module_root }}"
+        _edpm_accel_drivers_modinfo_command:
+          - podman
+          - run
+          - --rm
+          - --network=none
+          - --read-only
+          - --cap-drop=all
+          - --security-opt=no-new-privileges
+          - --entrypoint=modinfo
+          - "{{ _edpm_accel_drivers_image.Id }}"
+
+    - name: Include the resolved injector in the module policy contract
+      ansible.builtin.set_fact:
+        _edpm_accel_drivers_policy_spec: >-
+          {{ _edpm_accel_drivers_host_policy_spec | combine({
+             'inspect_artifacts': true,
+             'policy_vendor': vendor_name,
+             'injector_module': _edpm_accel_drivers_expected_module,
+             'manage_mig': _edpm_accel_drivers_config.features.nvidia_mig.manage | bool and vendor_name == 'nvidia_gpu',
+             'injector': {'image': _edpm_accel_drivers_image.Id,
+                          'module_root': _edpm_accel_drivers_injector_contract.module_root,
+                          'volumes': _edpm_accel_drivers_injector.volumes,
+                          'module_version': _edpm_accel_drivers_module_info.version,
+                          'artifact_vermagic': _edpm_accel_drivers_module_info.vermagic,
+                          'unit_name': _edpm_accel_drivers_injector.unit_name,
+                          'vendor': vendor_name,
+                          'readiness': _edpm_accel_drivers_injector_contract.readiness,
+                          'userspace_check': _edpm_accel_drivers_injector_contract.userspace_check,
+                          'required_modules': _edpm_accel_drivers_injector_contract.required_modules,
+                          'policy_file': '/var/lib/openstack/accel-drivers/' ~ _edpm_accel_drivers_injector.unit_name ~ '-policy.json',
+                          'state_file': '/var/lib/openstack/accel-drivers/' ~ _edpm_accel_drivers_injector.unit_name ~ '-loaded.json'}}) }}
+        _edpm_accel_drivers_policy_path: >-
+          /var/lib/openstack/accel-drivers/{{ _edpm_accel_drivers_injector.unit_name }}-policy
+
+    - name: Validate the injector module and dependency policy
+      ansible.builtin.include_tasks: validate_policy.yml
+  rescue:
+    - name: Handle vendor injector preflight failure
+      ansible.builtin.include_tasks: failure_handler.yml
+      vars:
+        _edpm_accel_drivers_failure_targets: "{{ [_edpm_accel_drivers_failure_injectors[vendor_name]]
+          if vendor_name in _edpm_accel_drivers_failure_injectors else [] }}"
+        _edpm_accel_drivers_failure_include_registered: false
+
+- name: Preserve the prepared vendor injector and its policy evidence
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_prepared_injectors: >-
+      {{ _edpm_accel_drivers_prepared_injectors | combine({vendor_name: {
+         'config': _edpm_accel_drivers_injector,
+         'image': _edpm_accel_drivers_image,
+         'contract': _edpm_accel_drivers_injector_contract,
+         'module_info': _edpm_accel_drivers_module_info,
+         'policy': _edpm_accel_drivers_policy_spec,
+         'policy_path': _edpm_accel_drivers_policy_path}}) }}
+    _edpm_accel_drivers_injector_policies: >-
+      {{ _edpm_accel_drivers_injector_policies | combine({vendor_name: _edpm_accel_drivers_module_policy}) }}

@@ -1,0 +1,119 @@
+---
+- name: Select the prepared vendor injector without reusing another vendor state
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_injector: "{{ prepared.config }}"
+    _edpm_accel_drivers_image: "{{ prepared.image }}"
+    _edpm_accel_drivers_injector_contract: "{{ prepared.contract }}"
+    _edpm_accel_drivers_module_info: "{{ prepared.module_info }}"
+    _edpm_accel_drivers_policy_spec: "{{ prepared.policy }}"
+    _edpm_accel_drivers_policy_path: "{{ prepared.policy_path }}"
+    _edpm_accel_drivers_loaded_identity: {}
+  vars:
+    prepared: "{{ _edpm_accel_drivers_prepared_injectors[vendor_name] }}"
+
+- name: Deploy and validate the owned vendor injector
+  block:
+    - name: Validate the injector module and dependency policy
+      ansible.builtin.include_tasks: validate_policy.yml
+
+    - name: Create the injector startup policy directory
+      become: true
+      ansible.builtin.file:
+        path: /var/lib/openstack/accel-drivers
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install the read-only injector startup policy check
+      become: true
+      ansible.builtin.copy:
+        src: module_policy.py
+        dest: "{{ _edpm_accel_drivers_policy_path }}.py"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Save the validated injector startup policy
+      become: true
+      ansible.builtin.copy:
+        content: "{{ _edpm_accel_drivers_policy_spec | to_nice_json }}\n"
+        dest: "{{ _edpm_accel_drivers_policy_path }}.json"
+        owner: root
+        group: root
+        mode: '0600'
+
+
+    - name: Restore injector boot activation after successful validation
+      ansible.builtin.include_tasks: restore_boot_activation.yml
+      when:
+        - _edpm_accel_drivers_bootc | bool
+        - not ansible_check_mode
+
+    - name: Deploy the driver enablement service through EDPM
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_container_standalone
+      vars:
+        edpm_container_standalone_use_quadlet: true
+        edpm_container_standalone_service: "{{ _edpm_accel_drivers_injector.unit_name }}"
+        edpm_service_name: accel-drivers
+        edpm_container_state_append: true
+        edpm_container_state_remove: false
+        edpm_container_standalone_quadlet_defs: >-
+          {{ {_edpm_accel_drivers_injector.unit_name:
+              _edpm_accel_drivers_role_path ~ '/templates/quadlet/accel_driver.container.j2'} }}
+
+    - name: Verify only the accelerator-owned injector readiness
+      become: true
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - "{{ _edpm_accel_drivers_policy_path }}.py"
+          - --spec-file
+          - "{{ _edpm_accel_drivers_policy_path }}.json"
+          - --check-ready
+      register: _edpm_accel_drivers_ready_result
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Require successful readiness of the owned injector
+      ansible.builtin.assert:
+        that:
+          - _edpm_accel_drivers_ready_result.rc == 0
+          - _edpm_accel_drivers_ready_result.stdout | default('') is match('^\s*\{')
+        fail_msg: "{{ _edpm_accel_drivers_ready_result.stdout | default('Injector readiness could not be verified') }}"
+      when: not ansible_check_mode
+  rescue:
+    - name: Handle vendor injector deployment failure
+      ansible.builtin.include_tasks: failure_handler.yml
+      vars:
+        _edpm_accel_drivers_failure_targets: "{{ [_edpm_accel_drivers_failure_injectors[vendor_name]]
+          if vendor_name in _edpm_accel_drivers_failure_injectors else [] }}"
+        _edpm_accel_drivers_failure_include_registered: false
+
+- name: Select automatic NVIDIA runtime dispatch
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_runtime_prefix: >-
+      /usr/bin/python3 {{ _edpm_accel_drivers_policy_path }}.py
+      --spec-file {{ _edpm_accel_drivers_policy_path }}.json --exec-tool
+  when: vendor_name == 'nvidia_gpu'
+
+- name: Record the successfully started injector identity
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_loaded_identity: "{{ (_edpm_accel_drivers_ready_result.stdout | from_json).loaded_identity }}"
+  when: not ansible_check_mode
+
+- name: Record this vendor injector and policy without replacing other results
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_injector_results: >-
+      {{ _edpm_accel_drivers_injector_results | combine({vendor_name: {
+         'reference': _edpm_accel_drivers_injector.image,
+         'image_id': _edpm_accel_drivers_image.Id,
+         'repo_digests': _edpm_accel_drivers_image.RepoDigests | default([]),
+         'unit': 'edpm_' ~ _edpm_accel_drivers_injector.unit_name ~ '.service',
+         'contract': _edpm_accel_drivers_injector_contract,
+         'loaded_identity': _edpm_accel_drivers_loaded_identity,
+         'userspace_source': _edpm_accel_drivers_loaded_identity.get('userspace_source', 'unverified')}}) }}
+    _edpm_accel_drivers_injector_policies: >-
+      {{ _edpm_accel_drivers_injector_policies | combine({vendor_name: _edpm_accel_drivers_module_policy}) }}
