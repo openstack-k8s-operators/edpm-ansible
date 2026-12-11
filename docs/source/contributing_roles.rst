@@ -157,6 +157,10 @@ like the `ansible.builtin.cmd`. And when invoking other roles.
 Role test development
 ~~~~~~~~~~~~~~~~~~~~~
 
+Add focused Python unit tests under ``tests/`` for role helpers, task contracts
+and templates. Follow :ref:`role-unit-tests` for setup, commands and examples.
+Keep these isolated checks alongside the Molecule integration coverage below.
+
 Roles must have molecule tests with at least one scenario representing the most common
 expected usage. Tests must be included in the CI layout and executed after every
 change that may conceivably affect role function.
