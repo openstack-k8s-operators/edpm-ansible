@@ -114,8 +114,20 @@ argument_specs:
         description: >
           Path to nmstate device_map.yaml recording, for every physical network device
           (PCI ethernet NIC, SR-IOV VF, etc.), its current name, PCI address, MAC
-          address, and bound kernel driver. Refreshed after a successful apply (nmstate tool path only).
+          address, and bound kernel driver. Refreshed after a successful apply; also used
+          as a fallback by driver_bind when the netdev is no longer present (nmstate tool
+          path only).
         default: /var/lib/edpm-config/nmstate_device_map.yaml
+      edpm_network_config_driver_bind:
+        type: str
+        description: >
+          Optional YAML string with an "interfaces" list of {name, driver} entries.
+          PCI address is resolved from live sysfs or nmstate device_map.yaml. NIC
+          aliases in name (nic1, nic2, ...) are resolved via the derived NIC mapping
+          before write/apply. Once resolved, the given driver is bound at that PCI
+          using driverctl (nmstate tool path only). Requires driverctl on the node
+          (from edpm_bootstrap on non-bootc; must be in the image on bootc).
+        default: ""
       edpm_bond_interface_ovs_options:
         type: str
         description: "Binding options to be rendered in a template"
