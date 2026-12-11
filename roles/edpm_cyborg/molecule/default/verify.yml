@@ -64,10 +64,12 @@
     - name: Verify expected volumes are rendered
       vars:
         _expected_config_vol: "Volume={{ edpm_cyborg_config_dest }}/01-cyborg.conf:/etc/cyborg/cyborg.conf.d/01-cyborg.conf:ro"
+        _expected_host_specific_vol: "Volume={{ edpm_cyborg_config_dest }}/02-cyborg-host-specific.conf:/etc/cyborg/cyborg.conf.d/02-cyborg-host-specific.conf:ro"
         _expected_tls_vol: "Volume={{ edpm_cyborg_tls_ca_src_dir }}/tls-ca-bundle.pem:/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro,z"
       ansible.builtin.assert:
         that:
           - "_expected_config_vol in _quadlet_text"
+          - "_expected_host_specific_vol in _quadlet_text"
           - "'Volume=/etc/localtime:/etc/localtime:ro' in _quadlet_text"
           - "'Volume=/lib/modules:/lib/modules:ro' in _quadlet_text"
           - "'Volume=/dev:/dev' in _quadlet_text"
@@ -191,3 +193,16 @@
       ansible.builtin.assert:
         that:
           - cyborg_conf.stat.exists
+
+    - name: Slurp cyborg host specific config
+      ansible.builtin.slurp:
+        src: "{{ edpm_cyborg_config_dest }}/02-cyborg-host-specific.conf"
+      register: host_specific_config
+
+    - name: Assert that host and resource provider name are rendered into the host specific config
+      vars:
+        _host_specific_text: "{{ host_specific_config.content | b64decode }}"
+      ansible.builtin.assert:
+        that:
+          - "'host = edpm-0.localdomain' in _host_specific_text"
+          - "'resource_provider_name = edpm-0.localdomain' in _host_specific_text"
