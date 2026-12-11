@@ -148,6 +148,10 @@
               - "'cyborg_agent_init' in _state_data.services.cyborg.containers"
             fail_msg: "Cyborg service not tracked in state file"
 
+    # cyborg-agent exits at startup in molecule because it cannot build a
+    # placement client without keystone auth. With Quadlet, the crashed
+    # container is removed (--rm), and once systemd hits the unit start limit
+    # it is not recreated. Verify the systemd unit exists instead.
     - name: ensure systemd services are defined
       ansible.builtin.include_tasks: "{{test_helper_dir}}/verify_systemd_unit.yaml"
       loop:
@@ -155,10 +159,19 @@
         # oneshot: quadlet removes the container (--rm) after chown; unit stays active
         - {"name": "edpm_cyborg_agent_init.service", "running": true}
 
-    - name: ensure podman container exists
-      ansible.builtin.include_tasks: "{{test_helper_dir}}/verify_podman.yaml"
-      loop:
-        - {"name": "cyborg_agent", "running": false}
+    # The container is removed when it exits, but its output stays in the
+    # journal (LogDriver=journald), which shows that the agent did run.
+    - name: Check that the cyborg agent container ran
+      become: true
+      ansible.builtin.command: journalctl CONTAINER_NAME=cyborg_agent --no-pager -q -n 1 -o cat
+      register: _cyborg_agent_journal
+      changed_when: false
+
+    - name: Assert that the cyborg agent container ran
+      ansible.builtin.assert:
+        that:
+          - _cyborg_agent_journal.stdout | length > 0
+        fail_msg: "cyborg_agent container never ran"
 
     - name: Check that init container chowned the cyborg statedir
       become: true
