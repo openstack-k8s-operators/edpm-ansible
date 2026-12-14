@@ -44,9 +44,15 @@
         state: restarted
         name: rsyslog.service
 
-    - name: Create ca-openshift.crt
+    - name: Create cacerts directory
+      ansible.builtin.file:
+        path: /var/lib/openstack/cacerts/logging
+        state: directory
+        mode: "0775"
+
+    - name: Create tls-ca-bundle.pem
       ansible.builtin.copy:
-        dest: "{{ edpm_telemetry_logging_config_src }}/ca-openshift.crt"
+        dest: /var/lib/openstack/cacerts/logging/tls-ca-bundle.pem
         mode: "0644"
         owner: root
         group: root
@@ -66,4 +72,4 @@
                       StreamDriver="ossl"
                       StreamDriverMode="1"
                       StreamDriverAuthMode="x509/certvalid"
-                      StreamDriver.CAFile="/etc/pki/rsyslog/ca-openshift.crt")
+                      StreamDriver.CAFile="/var/lib/openstack/cacerts/logging/tls-ca-bundle.pem")

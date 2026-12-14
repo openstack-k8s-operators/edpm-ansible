@@ -44,13 +44,6 @@
         - telemetry_test is undefined or not telemetry_test
         - ansible_local.bootc is not defined or not ansible_local.bootc
 
-    - name: Copy Openshift CA to the node
-      ansible.builtin.copy:
-        src: "{{ edpm_telemetry_logging_config_src }}/ca-openshift.crt"
-        dest: "/etc/pki/rsyslog/ca-openshift.crt"
-        mode: "0644"
-        remote_src: "{{ telemetry_test | default('false') }}"
-
     - name: Ensure that /etc/rsyslog.d/ exists with the right permissions
       ansible.builtin.file:
         path: /etc/rsyslog.d

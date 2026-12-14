@@ -11,7 +11,6 @@
       ansible.builtin.include_tasks: "{{test_helper_dir}}/verify_dir.yaml"
       loop:
         - "{{ edpm_telemetry_rsyslog_config_dest }}/10-telemetry.conf"
-        - "/etc/pki/rsyslog/ca-openshift.crt"
 
     - name: ensure that rsyslog is started with the new configuration
       become: true

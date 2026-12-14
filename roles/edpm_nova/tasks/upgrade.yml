@@ -1,0 +1,76 @@
+---
+# Copyright 2026 Red Hat, Inc.
+# All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may
+# not use this file except in compliance with the License. You may obtain
+# a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
+
+- name: Check for legacy container_manage units
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/edpm_{{ item }}.service"
+  loop:
+    - nova_compute_init
+    - nova_compute
+    - nova_nvme_cleaner
+  register: edpm_nova_legacy_units
+
+# Stop while the unit files are still on disk so systemd runs the legacy
+# ExecStop, and so the units go inactive and avoid any corrupt state
+# in case of any interrupt before the reload is triggered.
+- name: Stop and disable legacy container_manage services
+  become: true
+  ansible.builtin.systemd:
+    name: "edpm_{{ item.item }}.service"
+    state: stopped
+    enabled: false
+  loop: "{{ edpm_nova_legacy_units.results | selectattr('stat.exists') | list }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Remove the old container_manage units from /etc/systemd/system/ so they do not
+# shadow the Quadlet-generated units in /run/systemd/generator/ (systemd
+# precedence). No daemon_reload here — the quadlet path reloads systemd.
+- name: Remove legacy container_manage units that shadow Quadlet
+  become: true
+  ansible.builtin.file:
+    path: "/etc/systemd/system/edpm_{{ item }}.service"
+    state: absent
+  loop:
+    - nova_compute_init
+    - nova_compute
+    - nova_nvme_cleaner
+
+# 18 copied run-on-host at 0644 and never mounted it, kolla_start handled this.
+# 19 mounts it as /usr/sbin/iscsiadm and executes it directly, so it needs 0755
+# or every iscsiadm call inside nova_compute fails with permission denied.
+# configure.yml sets the mode, but the upgrade only runs install.yml.
+# TODO: drop this once the kolla removal work covers the upgrade path.
+- name: Fix run-on-host script permissions
+  become: true
+  ansible.builtin.file:
+    path: "{{ edpm_nova_config_dest }}/run-on-host"
+    mode: "0755"
+    owner: root
+    group: root
+    setype: container_file_t
+
+- name: Redeploy Nova service after upgrade tasks
+  ansible.builtin.include_tasks:
+    file: install.yml
+    apply:
+      become: true
+      tags:
+        - edpm_nova
+        - edpm_upgrade_services
+  tags:
+    - edpm_nova
+    - edpm_upgrade_services
