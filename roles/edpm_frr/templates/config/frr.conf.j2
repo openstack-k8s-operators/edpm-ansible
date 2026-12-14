@@ -190,6 +190,18 @@ ipv6 protocol bgp route-map rm-only-default
 {{ edpm_frr_conf_custom_ipv6 }}
 {% endif %}
 
+{% if edpm_frr_evpn_distributed %}
+! Route-map created at deployment time and applied by the neutron-ovn-agent
+! EVPN extension as the BGP table-map on per-VNI EVPN BGP routers, to filter
+! out routes learned from OpenStack-internal VTEPs. The INTERNAL_VTEPS
+! prefix-list entries are managed at runtime by the agent.
+route-map EVPN_IMPORT deny 10
+ match ip next-hop prefix-list INTERNAL_VTEPS
+route-map EVPN_IMPORT deny 15
+ match ipv6 next-hop prefix-list INTERNAL_VTEPS
+route-map EVPN_IMPORT permit 20
+{% endif %}
+
 {% if edpm_frr_zebra_nht_resolve_via_default %}
 ip nht resolve-via-default
 {% endif %}

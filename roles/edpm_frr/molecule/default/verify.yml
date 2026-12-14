@@ -105,6 +105,21 @@
               - check_frr_daemons_file.stat.exists
             fail_msg: "File /var/lib/openstack/frr/etc/frr/daemons does not exist"
 
+    - name: Ensure EVPN_IMPORT route-map is not rendered by default
+      become: true
+      block:
+        - name: Read frr.conf content
+          ansible.builtin.slurp:
+            src: /var/lib/openstack/frr/etc/frr/frr.conf
+          register: frr_conf_content
+        - name: Assert EVPN_IMPORT is absent from frr.conf
+          ansible.builtin.assert:
+            that:
+              - "'EVPN_IMPORT' not in (frr_conf_content.content | b64decode)"
+            fail_msg: >-
+              EVPN_IMPORT route-map found in frr.conf although
+              edpm_frr_evpn_distributed is false
+
     - name: Verify FRR BGP and BFD firewall rules are applied
       block:
         - name: Rule source file exists
