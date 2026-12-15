@@ -2,11 +2,11 @@ image: {{ edpm_telemetry_openstack_network_exporter_image }}
 restart: always
 recreate: true
 privileged: true
-ports:
-  - "[{{ ctlplane_ip }}]:9105:9105"
+network: host
 command: []
 environment:
   OS_ENDPOINT_TYPE: internal
+  OPENSTACK_NETWORK_EXPORTER_HTTP_LISTEN: "[{{ ctlplane_ip }}]:9105"
   OPENSTACK_NETWORK_EXPORTER_YAML: /etc/openstack_network_exporter/openstack_network_exporter.yaml
 {% if edpm_telemetry_healthcheck %}
 healthcheck:
