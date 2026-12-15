@@ -26,7 +26,7 @@
 
 # TODO(slagle): should this be in edpm-image-builder instead?
 - name: Manage /etc/localtime
-  when: ansible_local.bootc
+  when: ansible_local.bootc | default(false) | bool
   block:
     - name: Check for /etc/localtime
       ansible.builtin.stat:
