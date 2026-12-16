@@ -8,7 +8,7 @@ config_files:
     dest: /etc/nova/nova.conf.d/
     owner: nova
     perm: "0600"
-  - source: /var/lib/kolla/config_files/src/ceph
+  - source: /var/lib/kolla/config_files/ceph
     dest: /etc/ceph
     owner: nova
     perm: "0700"
