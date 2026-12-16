@@ -126,7 +126,8 @@ argument_specs:
           aliases in name (nic1, nic2, ...) are resolved via the derived NIC mapping
           before write/apply. Once resolved, the given driver is bound at that PCI
           using driverctl (nmstate tool path only). Requires driverctl on the node
-          (from edpm_bootstrap on non-bootc; must be in the image on bootc).
+          (from edpm_bootstrap on non-bootc; must be in the image on bootc). Runs
+          whenever set, including no-op nmstate runs, so drifted drivers are corrected.
         default: ""
       edpm_bond_interface_ovs_options:
         type: str
