@@ -27,6 +27,11 @@ all synced to the compute host by this role:
 All ``.conf`` files from these sources are placed into
 ``/etc/cyborg/cyborg.conf.d/`` inside the container.
 
+In addition, the role renders a per-node ``02-cyborg-host-specific.conf``
+that sets ``[DEFAULT] host`` and ``[agent] resource_provider_name`` to the
+node's ``canonical_hostname``, so that the agent's RPC identity matches the
+Nova compute resource provider name in Placement.
+
 If the same extra configuration applies to all compute nodes, a single
 ``OpenStackDataPlaneService`` with one ``configMapRef`` (e.g.,
 ``cyborg-extra-config``) is sufficient.

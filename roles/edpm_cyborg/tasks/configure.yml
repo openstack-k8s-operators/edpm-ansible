@@ -122,6 +122,22 @@
   notify:
     - Restart cyborg
 
+# NOTE: Cyborg addresses agent RPC by the device hostname, which is the
+# placement resource provider name, while the agent RPC server binds to
+# CONF.host. Pin both to the canonical hostname so they always match.
+# https://bugs.launchpad.net/openstack-cyborg/+bug/2174459
+- name: Render cyborg host-specific config
+  tags:
+    - configure
+    - cyborg
+  ansible.builtin.template:
+    src: "config/02-cyborg-host-specific.conf.j2"
+    dest: "{{ edpm_cyborg_config_dest }}/02-cyborg-host-specific.conf"
+    setype: "container_file_t"
+    mode: "0644"
+  notify:
+    - Restart cyborg
+
 - name: Discover cyborg conf files
   become: true
   ansible.builtin.find:

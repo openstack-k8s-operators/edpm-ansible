@@ -33,6 +33,7 @@
       loop:
         - {"path": "/var/lib/config-data/puppet-generated/nova_libvirt/etc/nova/"}
         - {"path": "/var/lib/config-data/puppet-generated/neutron/etc/neutron/"}
+        - {"path": "/var/lib/config-data/puppet-generated/cyborg/etc/cyborg/"}
 
     - name: Copy old configs to simulate a tripleo deployment
       become: true
@@ -45,4 +46,5 @@
       loop:
         - {"src": "{{ test_data }}/old_nova.conf", "dest": "/var/lib/config-data/puppet-generated/nova_libvirt/etc/nova/nova.conf"}
         - {"src": "{{ test_data }}/old_neutron.conf", "dest": "/var/lib/config-data/puppet-generated/neutron/etc/neutron/neutron.conf"}
+        - {"src": "{{ test_data }}/old_cyborg.conf", "dest": "/var/lib/config-data/puppet-generated/cyborg/etc/cyborg/cyborg.conf"}
   tasks: []

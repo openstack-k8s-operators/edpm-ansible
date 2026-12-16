@@ -10,8 +10,12 @@ argument_specs:
         description: The path of the pre-adoption version of the nova.conf file on the node
       edpm_pre_adoption_validation_old_neutron_config:
         type: str
-        default: /var/lib/config-data/puppet-generated/neutron/etc/neutron/nova.conf
+        default: /var/lib/config-data/puppet-generated/neutron/etc/neutron/neutron.conf
         description: The path of the pre-adoption version of the neutron.conf file on the node
+      edpm_pre_adoption_validation_old_cyborg_config:
+        type: str
+        default: /var/lib/config-data/puppet-generated/cyborg/etc/cyborg/cyborg.conf
+        description: The path of the pre-adoption version of the cyborg.conf file on the node
       edpm_pre_adoption_validation_hostname_enabled:
         type: bool
         default: true
