@@ -40,7 +40,7 @@ LogDriver=journald
 HealthCmd=/openstack/healthcheck compute
 Volume=/var/lib/openstack/healthchecks/ceilometer_agent_compute:/openstack:ro,z
 {% endif -%}
-Exec=/usr/bin/ceilometer-polling --polling-namespaces compute --logfile /dev/stdout
+Exec=/usr/bin/ceilometer-polling --polling-namespaces compute --log-file /dev/stdout
 Environment=OS_ENDPOINT_TYPE=internal
 {% for vol in _ceilometer_volumes -%}
 Volume={{ vol }}
