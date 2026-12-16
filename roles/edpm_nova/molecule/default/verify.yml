@@ -46,6 +46,10 @@
           src: "{{ edpm_nova_config_dest }}"
           dest: "/var/lib/kolla/config_files/src/nova_shared"
           options: "ro"
+        - name: "nova_compute"
+          src: "/var/lib/openstack/config/ceph"
+          dest: "/var/lib/kolla/config_files/ceph"
+          options: "ro"
 
     - name: ensure nvme cleaner container has /dev mounted
       ansible.builtin.include_tasks: "{{test_helper_dir}}/verify_mounts.yaml"
