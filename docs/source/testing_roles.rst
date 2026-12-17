@@ -1,6 +1,53 @@
 Testing roles
 -------------
 
+Use Python unit tests for fast, isolated checks of role helpers, task contracts
+and templates. Use Molecule scenarios to verify actual Ansible execution and
+host configuration. Run focused unit tests while developing a change, then run
+the applicable Molecule scenarios before treating it as integration-tested.
+
+.. _role-unit-tests:
+
+Testing roles with unit tests
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Keep role unit tests in the repository-level ``tests/`` directory alongside
+plugin and runner tests. Run the following commands from the repository root.
+Use a separate virtual environment, or reuse an environment with these test
+dependencies:
+
+.. code-block:: console
+
+    % python3 -m venv unit-venv
+    % source unit-venv/bin/activate
+    (unit-venv) % python -m pip install pytest oslotest Jinja2 PyYAML
+
+Run the complete Python unit-test suite:
+
+.. code-block:: console
+
+    (unit-venv) % python -m pytest
+
+Keep the repository's ``pytest.ini`` discovery settings. They select ``tests/``,
+add the repository root to the Python import path and exclude
+``tests/test_molecule.py``. Use the Molecule workflow below for that integration
+test launcher.
+
+Writing role unit tests
+~~~~~~~~~~~~~~~~~~~~~~~
+
+* Add ``tests/test_<role_or_helper>.py`` and follow the adjacent test style.
+  Use ``unittest.TestCase`` and ``unittest.mock`` for accelerator-role tests;
+  follow the existing ``oslotest`` patterns when extending older helper tests.
+* Test helper functions, rendered templates, YAML task structure and relevant
+  Jinja conditions. Cover both valid inputs and rejection paths, including
+  ownership boundaries, retry behavior and failure handling.
+* Mock subprocesses, service operations and host/device state. Use temporary
+  directories for file fixtures and restore mocks after each test. Keep tests
+  independent of the developer's host configuration.
+* Retain Molecule coverage for Ansible variable precedence, actual task
+  execution, service lifecycle and idempotence.
+
 Testing roles with molecule
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
