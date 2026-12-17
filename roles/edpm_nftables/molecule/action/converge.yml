@@ -38,6 +38,21 @@
         name: osp.edpm.edpm_nftables
         tasks_from: configure.yml
 
+    - name: Get podman network reload unit properties
+      ansible.builtin.command: >-
+        systemctl show edpm-podman-network-reload.service
+        -p UnitFileState -p PartOf -p ReloadPropagatedFrom -p After
+      register: podman_reload_unit
+      changed_when: false
+
+    - name: Ensure podman network reload unit follows nftables
+      ansible.builtin.assert:
+        that:
+          - "'UnitFileState=enabled' in podman_reload_unit.stdout_lines"
+          - "'PartOf=nftables.service' in podman_reload_unit.stdout_lines"
+          - "'ReloadPropagatedFrom=nftables.service' in podman_reload_unit.stdout_lines"
+          - "'nftables.service' in podman_reload_unit.stdout"
+
     - name: "Ensure we drop connections on TCP/1211"
       lineinfile:
         path: /etc/nftables/edpm-rules.nft
