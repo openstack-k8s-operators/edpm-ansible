@@ -20,7 +20,12 @@
     tasks_from: login.yml
     apply:
       become: true
+      tags:
+        - always
+        - edpm_podman
+        - edpm_upgrade_services
   tags:
+    - always
     - edpm_podman
     - edpm_upgrade_services
 
@@ -30,6 +35,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_neutron_ovn
+        - edpm_upgrade_services
   tags:
     - edpm_neutron_ovn
     - edpm_upgrade_services
@@ -41,6 +49,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_neutron_dhcp
+        - edpm_upgrade_services
   tags:
     - edpm_neutron_dhcp
     - edpm_upgrade_services
@@ -52,6 +63,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_neutron_metadata
+        - edpm_upgrade_services
   tags:
     - edpm_neutron_metadata
     - edpm_upgrade_services
@@ -63,6 +77,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_neutron_sriov
+        - edpm_upgrade_services
   tags:
     - edpm_neutron_sriov
     - edpm_upgrade_services
@@ -74,6 +91,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_frr
+        - edpm_upgrade_services
   tags:
     - edpm_frr
     - edpm_upgrade_services
@@ -85,6 +105,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_nova
+        - edpm_upgrade_services
   tags:
     - edpm_nova
     - edpm_upgrade_services
@@ -96,6 +119,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_ovn_bgp_agent
+        - edpm_upgrade_services
   tags:
     - edpm_ovn_bgp_agent
     - edpm_upgrade_services
@@ -107,6 +133,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_swift
+        - edpm_upgrade_services
   tags:
     - edpm_swift
     - edpm_upgrade_services
@@ -118,6 +147,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_telemetry
+        - edpm_upgrade_services
   tags:
     - edpm_telemetry
     - edpm_upgrade_services
@@ -129,6 +161,9 @@
     tasks_from: upgrade.yml
     apply:
       become: true
+      tags:
+        - edpm_telemetry_power_monitoring
+        - edpm_upgrade_services
   tags:
     - edpm_telemetry_power_monitoring
     - edpm_upgrade_services
