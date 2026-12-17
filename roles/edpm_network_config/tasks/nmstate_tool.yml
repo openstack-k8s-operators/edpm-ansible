@@ -132,6 +132,39 @@
       register: nmstate_returncode_slurp
       when: nmstate_returncode_stat.stat.exists
 
+# Always enforce driver_bind when configured (including no-op runs where
+# nmstate apply is skipped). The helper is idempotent: already-correct
+# bindings are a no-op; drifted drivers get set-override again. On failure,
+# write a nonzero nmstate.returncode so a later run with update=false still
+# retries apply (binding alone does not enter the configure block's rescue).
+- name: Validate and bind PCI drivers before applying network state
+  when: edpm_network_config_driver_bind | trim | length > 0
+  block:
+    # All driver_bind.yml tasks need root; escalate once on the include.
+    - name: Run PCI driver bind tasks
+      ansible.builtin.include_tasks:
+        file: driver_bind.yml
+        apply:
+          become: true
+  rescue:
+    - name: Ensure /var/lib/edpm-config exists after driver bind failure
+      become: true
+      ansible.builtin.file:
+        path: /var/lib/edpm-config
+        state: directory
+        mode: "0755"
+
+    - name: Write failure rc after driver bind failure
+      become: true
+      ansible.builtin.copy:
+        content: "1"
+        dest: /var/lib/edpm-config/nmstate.returncode
+        mode: "0644"
+
+    - name: Re-raise driver bind failure
+      ansible.builtin.fail:
+        msg: "PCI driver binding failed; see tasks above."
+
 - name: Configure network with network role from system roles [nmstate]
   become: true
   # The conditions here are when we want to apply the NetworkConfig:
