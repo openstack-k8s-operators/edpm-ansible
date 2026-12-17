@@ -41,3 +41,12 @@ edpm_iscsid_legacy_services:
   - edpm_iscsid.service
 
 edpm_iscsid_tripleo_config_dir: '/var/lib/config-data/puppet-generated/iscsid/etc/iscsi'
+
+# The TimeoutStartSec applied to the iscsid systemd service, in seconds.
+# iscsid is a Type=notify service: it reports ready only after syncing all
+# existing kernel iSCSI sessions, and on hosts with many sessions (e.g.
+# compute nodes with a high number of VMs using iSCSI-backed cinder volumes)
+# this can take longer than the systemd default of 90 seconds. When that
+# happens systemd kills iscsid mid-start and every session on the host is
+# reset, so allow a more generous start timeout.
+edpm_iscsid_timeout_start_sec: 180
