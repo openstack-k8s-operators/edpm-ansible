@@ -26,5 +26,12 @@ Uses value of the `edpm_network_config_tool` variable to determine which tool to
 The `'nmstate'` value will leave the process to the `systemroles.network` role,
 while the `'os-net-config'` will import custom tasks using os-net-config.
 
+For SR-IOV on the nmstate path, set ``edpm_network_config_tool: nmstate`` and
+a single ``edpm_network_config_template`` that includes PF
+``ethernet.sr-iov``. The role derives phase 1 (VF creation) from that
+document. See :doc:`../roles/role-edpm_network_config`
+(*SR-IOV with the nmstate tool*) and
+``roles/edpm_network_config/examples/nmstate_sriov_phase2.yaml``.
+
 .. literalinclude:: ../../../playbooks/configure_network.yml
    :language: YAML

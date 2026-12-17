@@ -81,7 +81,25 @@ edpm_network_config_safe_defaults: false
 edpm_network_config_template: ""
 # Path to nmstate device_map.yaml: name -> PCI address/MAC/driver for physical
 # network devices (nmstate tool path only). Refreshed after a successful apply.
+# Role default path (override only if the deployment relocates edpm-config state).
 edpm_network_config_nmstate_device_map_file: /var/lib/edpm-config/nmstate_device_map.yaml
+
+# --- Two-step SR-IOV (nmstate tool path) --------------------------------------
+# Phase 1 is derived from edpm_network_config_template: ethernet interfaces with
+# ethernet.sr-iov.total-vfs (vfs lists / bonds / L3 stripped). Empty extract
+# skips phase 1.
+# Operator-tunable: after phase 1, poll sysfs until each PF's sriov_numvfs
+# matches total-vfs from the derived phase-1 state. Set false only when VFs are
+# already present or the platform cannot expose sriov_numvfs (e.g. molecule).
+edpm_network_config_nmstate_sriov_vf_wait: true
+# Operator-tunable: max seconds to wait for VFs after phase 1 (must be >= 0).
+edpm_network_config_nmstate_sriov_vf_wait_timeout: 60
+# Operator-tunable: seconds between sriov_numvfs polls (must be >= 1; used as
+# the Ansible delay and as the divisor for retries = timeout / delay).
+edpm_network_config_nmstate_sriov_vf_wait_delay: 2
+# Internal / test-only: sysfs class/net root for the VF wait. Production leaves
+# the default; molecule may point this at a fake tree.
+edpm_network_config_nmstate_sriov_sysfs_class_net: /sys/class/net
 edpm_bond_interface_ovs_options: "bond_mode=active-backup"
 edpm_dns_search_domains: []
 edpm_network_config_nonconfigured_cleanup: false
