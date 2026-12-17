@@ -224,3 +224,14 @@ argument_specs:
         default: ''
         description: Zebra graceful_restart time (seconds)
         type: str
+      edpm_frr_evpn_distributed:
+        default: false
+        description: >-
+          Whether this node participates in an EVPN deployment with
+          distributed routing. When true, FRR is configured with the
+          EVPN_IMPORT route-map, which the neutron-ovn-agent EVPN extension
+          applies as the BGP table-map on per-VNI EVPN BGP routers to filter
+          out routes learned from OpenStack-internal VTEPs. The
+          INTERNAL_VTEPS prefix-list entries are managed at runtime by the
+          agent.
+        type: bool

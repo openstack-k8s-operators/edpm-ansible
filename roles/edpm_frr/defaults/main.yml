@@ -95,3 +95,11 @@ edpm_frr_images_download_retries: "{{ edpm_download_retries | default(5) }}"
 edpm_frr_ovn_vrf_advertise: ''
 edpm_frr_ovn_vrf_learn: ''
 edpm_frr_conf_custom_router_bgp_ovn: ''
+
+# Whether this node participates in an EVPN deployment with distributed
+# routing. When true, FRR is configured with the EVPN_IMPORT route-map,
+# which the neutron-ovn-agent EVPN extension applies as the BGP table-map
+# on per-VNI EVPN BGP routers to filter out routes learned from
+# OpenStack-internal VTEPs. The INTERNAL_VTEPS prefix-list entries are
+# managed at runtime by the agent.
+edpm_frr_evpn_distributed: false

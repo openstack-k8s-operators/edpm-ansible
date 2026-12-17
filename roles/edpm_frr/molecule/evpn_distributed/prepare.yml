@@ -1,0 +1,46 @@
+---
+# Copyright 2026 Red Hat, Inc.
+# All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may
+# not use this file except in compliance with the License. You may obtain
+# a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
+- name: Prepare
+  hosts: all
+  roles:
+    - role: ../../../../molecule/common/test_deps
+      test_deps_extra_packages:
+        - podman
+      test_deps_setup_edpm: true
+      test_deps_setup_stream: true
+      test_deps_edpm_packages:
+        # centos-stream-release provides $releasever for dnf after
+        # test_deps removes redhat-release from the UBI9 image.
+        # Without it, repos using $releasever (e.g. EPEL) break.
+        - centos-stream-release
+        - openvswitch
+        - os-net-config
+  tasks:
+    - ansible.builtin.include_role:
+        name: osp.edpm.env_data
+
+    - name: Ensure /etc/localtime exists
+      become: true
+      ansible.builtin.file:
+        src: /usr/share/zoneinfo/UTC
+        dest: /etc/localtime
+        state: link
+        force: true
+
+    - name: Force systemd to reread configs
+      become: true
+      ansible.builtin.systemd:
+        daemon_reload: true
