@@ -2,12 +2,16 @@
 After = nvidia-vgpu-mgr.service
 After = nvidia-vgpud.service
 After = systemd-udevd.service
+{% if _edpm_accel_drivers_supply | default('package') == 'container-injected' %}
+After=edpm_{{ _edpm_accel_drivers_config.vendors.nvidia_gpu.injector.unit_name }}.service
+Requires=edpm_{{ _edpm_accel_drivers_config.vendors.nvidia_gpu.injector.unit_name }}.service
+{% endif %}
 Before = edpm_nvidia_sriov_manage.target
 Description = Enable Nvidia GPU virtual functions. Should be triggered via edpm_nvidia_sriov_manage_{{ idx }}.path to ensure GPU is ready for sriov operations.
 [Service]
 Type = oneshot
 # Override the command to execute via a shell environment
-ExecStart = /bin/bash -c '/usr/lib/nvidia/sriov-manage -e {{ bdf }}'
+ExecStart = /bin/bash -c '{{ _edpm_accel_drivers_runtime_prefix | default('') }} /usr/lib/nvidia/sriov-manage -e {{ bdf }}'
 # Handle the edge case where VFs are created on PCI path but mdevs have been yet populated.
 # Cannot recover from that utterly broken state, require a reboot. Ignore if GPU device does not need MDEVs.
 ExecStartPost = /bin/bash -c 'if [ ! -d /sys/class/mdev_bus/{{ vf0_bdf }} ]; then echo "WARNING: missing mdevs after VFs enabled on GPU {{ idx }}" >&2; fi'

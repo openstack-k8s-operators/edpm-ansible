@@ -1,0 +1,85 @@
+---
+- name: Supply an active guest when the case requires an assignment
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/domains"
+    content: "11111111-1111-4111-8111-111111111111\n"
+    mode: '0644'
+  when: accel_test_refusal.guest_assignment | default(false)
+
+- name: Supply a busy, guest-capable or uninspectable fixture profile
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/{{ accel_test_refusal.path }}"
+    content: "{{ accel_test_refusal.content }}"
+    mode: '0644'
+  when: accel_test_refusal.kind | default('file') == 'file'
+
+- name: Model a missing attribute or a VFIO interface directory
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/{{ accel_test_refusal.path }}"
+    state: "{{ accel_test_refusal.kind }}"
+  when: accel_test_refusal.kind | default('file') != 'file'
+
+- name: Refuse unsafe retirement before persistence or shutdown
+  ansible.builtin.include_tasks: retire.yml
+  vars:
+    accel_test_retirement:
+      targets: [{vendor: nvidia_gpu, unit_name: "{{ accel_test_name }}"}]
+      message: "{{ accel_test_refusal.message }}"
+
+- name: Read the registry after refusal
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file }}"
+  register: accel_test_refused_registry
+
+- name: Inspect checkpoint and boot-activation side effects
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "/var/lib/edpm-config/accel-driver-retirements/nvidia_gpu/{{ accel_test_name }}.json"
+    - "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/99-edpm-accel-failure.conf"
+  register: accel_test_refused_paths
+
+- name: Inspect both containers after refused retirement
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ item.item }}"]
+  loop: "{{ accel_test_retirement_before.results }}"
+  register: accel_test_refused_containers
+  changed_when: false
+
+- name: Require refusal to preserve both running injectors
+  ansible.builtin.assert:
+    that:
+      - current.Id == original.Id
+      - current.State.StartedAt == original.State.StartedAt
+      - current.State.Running
+  vars:
+    current: "{{ (item.stdout | from_json) | first }}"
+    original: "{{ (item.item.stdout | from_json) | first }}"
+  loop: "{{ accel_test_refused_containers.results }}"
+
+- name: Require refusal to preserve registry, checkpoints and boot activation
+  ansible.builtin.assert:
+    that:
+      - accel_test_refused_registry.content == accel_test_retirement_registry.content
+      - not accel_test_refused_paths.results[0].stat.exists
+      - not accel_test_refused_paths.results[1].stat.exists
+
+- name: Restore the native idle profile fixture
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/{{ accel_test_refusal.path }}"
+    content: "{{ accel_test_refusal.restore }}"
+    mode: '0644'
+  when: accel_test_refusal.restore is defined
+
+- name: Remove transient PCI-variant evidence
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/{{ accel_test_refusal.path }}"
+    state: absent
+  when: accel_test_refusal.restore is not defined
+
+- name: Release the synthetic guest after the refusal check
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/domains"
+    content: ''
+    mode: '0644'
+  when: accel_test_refusal.guest_assignment | default(false)

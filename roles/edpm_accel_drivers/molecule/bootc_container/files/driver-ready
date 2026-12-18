@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+test -s /run/edpm-driver-ready
+test ! -e /fixture-controls/no-readiness

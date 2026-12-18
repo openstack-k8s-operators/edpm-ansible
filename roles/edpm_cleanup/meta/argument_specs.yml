@@ -57,6 +57,18 @@ argument_specs:
           honored during cleanup.
         type: list
         elements: str
+      edpm_cleanup_accel_injectors:
+        default: []
+        description: Explicit injectors to retire while retaining the accel-drivers service and other vendors.
+        type: list
+        elements: dict
+        options:
+          vendor:
+            type: str
+            required: true
+          unit_name:
+            type: str
+            required: true
       edpm_cleanup_healthcheck_base_dir:
         default: /var/lib/openstack/healthchecks
         description: Base directory containing per-container healthcheck paths.

@@ -1,0 +1,32 @@
+---
+- name: Require NVIDIA tools from the selected supply
+  ansible.builtin.assert:
+    that:
+      - "'nvidia_gpu' in _edpm_accel_drivers_enabled_vendors"
+    fail_msg: Enable nvidia_gpu before managing MIG with image-supplied drivers.
+
+- name: Check NVIDIA tools before runtime configuration
+  become: true
+  ansible.builtin.command:
+    cmd: >-
+      {{ _edpm_accel_drivers_runtime_prefix }}
+      /usr/bin/test -x {{ item }}
+  loop:
+    - /usr/bin/nvidia-smi
+    - /usr/lib/nvidia/sriov-manage
+  register: _edpm_accel_drivers_runtime_tool
+  changed_when: false
+  failed_when: false
+
+- name: Require prebuilt NVIDIA runtime tools
+  ansible.builtin.assert:
+    that:
+      - item.rc == 0
+    fail_msg: >-
+      {{ item.item }} is missing from the selected driver supply. Include it
+      with matching NVIDIA user space in the driver container or OS image
+      before enabling MIG/SR-IOV. Injector mode selects the complete compatible
+      source automatically: container first, then host.
+  loop: "{{ _edpm_accel_drivers_runtime_tool.results }}"
+  loop_control:
+    label: "{{ item.item }}"

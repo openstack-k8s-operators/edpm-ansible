@@ -1,0 +1,51 @@
+---
+- name: Inspect the deployed service registry before supply changes
+  become: true
+  ansible.builtin.stat:
+    path: "{{ edpm_container_state_file | default('/var/lib/edpm-config/deployed_services.yaml') }}"
+  register: _edpm_accel_retirement_registry
+
+- name: Require a regular service registry
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_retirement_registry.stat.isreg | default(false)
+      - not _edpm_accel_retirement_registry.stat.islnk | default(false)
+  when: _edpm_accel_retirement_registry.stat.exists
+
+- name: Read the deployed registry before supply changes
+  become: true
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file | default('/var/lib/edpm-config/deployed_services.yaml') }}"
+  register: _edpm_accel_retirement_registered
+  when: _edpm_accel_retirement_registry.stat.exists
+
+- name: Reject silent injector retirement when changing supply or vendors
+  vars:
+    previous: "{{ _edpm_accel_retirement_registered.content | b64decode | from_yaml }}"
+    requested: "{{ _edpm_accel_drivers_injector_unit_names if _edpm_accel_drivers_supply == 'container-injected' else [] }}"
+  ansible.builtin.assert:
+    that:
+      - previous.services.get('accel-drivers', {}).get('containers', []) | difference(requested) | length == 0
+    fail_msg: >-
+      An owned injector is absent from the requested supply/vendor set. Drain
+      workloads and retire it through the cleanup service before switching supply,
+      removing a vendor or renaming its unit.
+  when: _edpm_accel_retirement_registry.stat.exists
+
+- name: Check persisted retirement evidence before any driver deployment
+  become: true
+  ansible.builtin.script:
+    cmd: >-
+      retirement.py --action check
+      --request-json {{ {'vendors': _edpm_accel_drivers_enabled_vendors} | to_json | quote }}
+    executable: /usr/bin/python3
+  register: _edpm_accel_retirement_gate
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require a completed maintenance boundary before replacement
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_retirement_gate.rc == 0
+    fail_msg: "{{ _edpm_accel_retirement_gate.stdout | default('Cannot verify prior injector retirement') }}"

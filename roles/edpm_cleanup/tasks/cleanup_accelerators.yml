@@ -1,0 +1,37 @@
+---
+- name: Select explicitly retired accelerator injectors
+  ansible.builtin.set_fact:
+    _edpm_accel_retirement_targets: "{{ edpm_cleanup_accel_injectors }}"
+
+- name: Select every injector when accelerator management is removed
+  ansible.builtin.set_fact:
+    _edpm_accel_retirement_targets: >-
+      {{ _edpm_accel_retirement_targets + [{'unit_name': item}] }}
+  loop: "{{ _edpm_cleanup_state_data.services.get('accel-drivers', {}).get('containers', []) }}"
+  when:
+    - "'accel-drivers' not in edpm_service_types"
+    - item not in (_edpm_accel_retirement_targets | map(attribute='unit_name') | list)
+
+- name: Check for unfinished accelerator retirement
+  become: true
+  ansible.builtin.stat:
+    path: /var/lib/edpm-config/accel-driver-retirements
+  register: _edpm_cleanup_accel_checkpoints
+
+- name: Run accelerator-owned retirement before generic cleanup
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_accel_drivers
+    tasks_from: cleanup.yml
+  vars:
+    _edpm_accel_retirement_services: "{{ _edpm_cleanup_state_data.services }}"
+  when: _edpm_accel_retirement_targets | length > 0 or _edpm_cleanup_accel_checkpoints.stat.exists
+
+- name: Refresh service registry after targeted retirement
+  become: true
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file }}"
+  register: _edpm_cleanup_refreshed_state
+
+- name: Preserve the registry after targeted retirement
+  ansible.builtin.set_fact:
+    _edpm_cleanup_state_data: "{{ _edpm_cleanup_refreshed_state.content | b64decode | from_yaml }}"

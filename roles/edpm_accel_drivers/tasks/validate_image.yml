@@ -1,0 +1,80 @@
+---
+- name: Validate image-owned vendor drivers
+  block:
+    - name: Validate the image module declaration
+      ansible.builtin.assert:
+        that:
+          - _edpm_accel_drivers_config.vendors[vendor_name].module is match('^[a-zA-Z0-9_]+$')
+
+    - name: Inspect the image-owned driver module
+      ansible.builtin.include_tasks: validate_module.yml
+      vars:
+        _edpm_accel_drivers_module: "{{ _edpm_accel_drivers_config.vendors[vendor_name].module }}"
+        _edpm_accel_drivers_module_root: /
+        _edpm_accel_drivers_modinfo_command: [modinfo]
+
+    - name: Resolve the image module path
+      ansible.builtin.command:
+        argv: [readlink, -e, "{{ _edpm_accel_drivers_module_info.filename }}"]
+      register: _edpm_accel_drivers_module_path
+      changed_when: false
+      check_mode: false
+
+    - name: Require the module in the booted kernel tree
+      ansible.builtin.assert:
+        that:
+          - >-
+            _edpm_accel_drivers_module_path.stdout.startswith(
+              '/usr/lib/modules/' ~ _edpm_accel_drivers_uname.stdout ~ '/')
+        fail_msg: The driver must be image content for the booted kernel.
+
+    - name: Identify the module's owning RPM
+      ansible.builtin.command:
+        argv: [rpm, -qf, "{{ _edpm_accel_drivers_module_path.stdout }}"]
+      register: _edpm_accel_drivers_module_owner
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Require RPM-owned module provenance
+      ansible.builtin.assert:
+        that:
+          - _edpm_accel_drivers_module_owner.rc == 0
+          - _edpm_accel_drivers_module_owner.stdout | length > 0
+        fail_msg: >-
+          {{ _edpm_accel_drivers_module_path.stdout }} has no owning RPM.
+          Bake a packaged, signed prebuilt module into the OS image.
+
+    - name: Validate the image initramfs
+      ansible.builtin.include_tasks: validate_initramfs.yml
+      vars:
+        _edpm_accel_drivers_module: "{{ _edpm_accel_drivers_config.vendors[vendor_name].module }}"
+
+    - name: Select this image vendor module policy
+      ansible.builtin.set_fact:
+        _edpm_accel_drivers_policy_spec: >-
+          {{ _edpm_accel_drivers_host_policy_spec | combine({
+             'policy_vendor': vendor_name, 'inspect_artifacts': true,
+             'manage_mig': _edpm_accel_drivers_config.features.nvidia_mig.manage | bool and vendor_name == 'nvidia_gpu'}) }}
+
+    - name: Validate this image vendor and its dependencies
+      ansible.builtin.include_tasks: validate_policy.yml
+  rescue:
+    - name: Handle image vendor driver validation failure
+      ansible.builtin.include_tasks: failure_handler.yml
+      vars:
+        _edpm_accel_drivers_failure_targets: "{{ [_edpm_accel_drivers_failure_injectors[vendor_name]]
+          if vendor_name in _edpm_accel_drivers_failure_injectors else [] }}"
+        _edpm_accel_drivers_failure_include_registered: false
+
+- name: Record the image module's owning RPM
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_validation: >-
+      {{ _edpm_accel_drivers_validation | combine({
+         _edpm_accel_drivers_config.vendors[vendor_name].module:
+         {'rpm': _edpm_accel_drivers_module_owner.stdout}}, recursive=true) }}
+
+- name: Retain this image vendor policy evidence
+  ansible.builtin.set_fact:
+    _edpm_accel_drivers_injector_policies: >-
+      {{ _edpm_accel_drivers_injector_policies | combine({vendor_name: _edpm_accel_drivers_module_policy}) }}

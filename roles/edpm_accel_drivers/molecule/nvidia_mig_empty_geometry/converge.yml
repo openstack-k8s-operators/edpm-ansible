@@ -5,6 +5,9 @@
     - role: "edpm_accel_drivers"
       vars:
         edpm_accel_drivers:
+          vendors:
+            nvidia_gpu:
+              enabled: true
           features:
             nvidia_mig:
               manage: true
@@ -18,6 +21,9 @@
     - role: "edpm_accel_drivers"
       vars:
         edpm_accel_drivers:
+          vendors:
+            nvidia_gpu:
+              enabled: true
           features:
             nvidia_mig:
               manage: true

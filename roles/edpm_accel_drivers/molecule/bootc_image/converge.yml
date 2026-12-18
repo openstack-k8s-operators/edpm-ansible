@@ -1,0 +1,12 @@
+---
+- name: Validate baked module provenance and matching initramfs bytes
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files: [vars.yml]
+  vars:
+    ansible_local: {bootc: true}
+  environment: "{{ accel_image_environment }}"
+  roles:
+    - role: osp.edpm.edpm_accel_drivers
+      edpm_accel_drivers: "{{ accel_image_config }}"

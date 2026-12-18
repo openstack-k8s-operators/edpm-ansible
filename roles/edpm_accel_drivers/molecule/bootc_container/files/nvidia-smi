@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+case "$*" in
+    '--query-gpu=driver_version --format=csv,noheader')
+        test ! -e /fixture-controls/no-userspace || exit 1
+        cat /run/edpm-driver-ready ;;
+    '-q -x') cat /fixture-controls/profile.xml ;;
+    '--query-compute-apps=pid --format=csv,noheader')
+        cat /fixture-controls/pids ;;
+    *) exit 2 ;;
+esac

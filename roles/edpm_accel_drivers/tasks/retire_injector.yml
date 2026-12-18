@@ -1,0 +1,109 @@
+---
+- name: Inspect retirement ownership without changing host state
+  become: true
+  vars:
+    _edpm_accel_retirement_request:
+      target: "{{ _edpm_accel_retirement_target }}"
+      services: "{{ _edpm_accel_retirement_services }}"
+      quadlet_dir: "{{ edpm_container_standalone_quadlet_dir | default('/etc/containers/systemd') }}"
+      staging_dir: "{{ edpm_container_standalone_quadlet_staging_dir | default('/var/lib/edpm-config/quadlet-rendered') }}"
+  ansible.builtin.script:
+    cmd: >-
+      retirement.py --action prepare
+      --request-json {{ _edpm_accel_retirement_request | to_json | quote }}
+      --dry-run
+    executable: /usr/bin/python3
+  register: _edpm_accel_retirement_prepared
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require verifiable old injector identity before stopping anything
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_retirement_prepared.rc == 0
+    fail_msg: "{{ _edpm_accel_retirement_prepared.stdout | default('Cannot establish retirement ownership') }}"
+
+- name: Select the inspected retirement identity
+  ansible.builtin.set_fact:
+    _edpm_accel_retirement_record: "{{ (_edpm_accel_retirement_prepared.stdout | from_json).retirement }}"
+
+- name: Inspect GPU workloads before retiring the injector
+  become: true
+  ansible.builtin.script:
+    cmd: >-
+      retirement.py --action workloads
+      --request-json {{ _edpm_accel_retirement_record | to_json | quote }}
+    executable: /usr/bin/python3
+  register: _edpm_accel_retirement_workloads
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require successful automatic workload inspection
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_retirement_workloads.rc == 0
+    fail_msg: "{{ _edpm_accel_retirement_workloads.stdout | default('Cannot inspect GPU workloads; preserving the injector') }}"
+
+- name: Apply the shared GPU workload guard before retirement
+  ansible.builtin.include_tasks: require_gpu_idle.yml
+  vars:
+    _edpm_accel_drivers_gpu_workload_target: "Injector {{ _edpm_accel_retirement_record.unit_name }}"
+    _edpm_accel_drivers_gpu_workload_pids: >-
+      {{ (_edpm_accel_retirement_workloads.stdout | from_json).retirement.pids | join(', ') }}
+
+- name: Persist retirement evidence after confirming idle GPUs
+  become: true
+  vars:
+    _edpm_accel_retirement_request:
+      target: "{{ _edpm_accel_retirement_target }}"
+      services: "{{ _edpm_accel_retirement_services }}"
+      quadlet_dir: "{{ edpm_container_standalone_quadlet_dir | default('/etc/containers/systemd') }}"
+      staging_dir: "{{ edpm_container_standalone_quadlet_staging_dir | default('/var/lib/edpm-config/quadlet-rendered') }}"
+  ansible.builtin.script:
+    cmd: >-
+      retirement.py --action prepare
+      --request-json {{ _edpm_accel_retirement_request | to_json | quote }}
+    executable: /usr/bin/python3
+  when: not ansible_check_mode
+  changed_when: true
+
+- name: Stop the owned unit and remove its boot sources
+  become: true
+  ansible.builtin.script:
+    cmd: >-
+      retirement.py --action remove-unit
+      --request-json {{ _edpm_accel_retirement_record | to_json | quote }}
+    executable: /usr/bin/python3
+  when: not ansible_check_mode
+  changed_when: true
+
+- name: Remove only the retired injector container
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_container_rm
+    tasks_from: remove_container.yml
+  vars:
+    container: "{{ _edpm_accel_retirement_record.unit_name }}"
+  when: not ansible_check_mode
+
+- name: Verify teardown and retain the retirement checkpoint
+  become: true
+  ansible.builtin.script:
+    cmd: >-
+      retirement.py --action finish
+      --request-json {{ _edpm_accel_retirement_record | to_json | quote }}
+    executable: /usr/bin/python3
+  when: not ansible_check_mode
+  changed_when: true
+
+- name: Remove the retired container from the shared registry
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_container_standalone
+    tasks_from: state_file_update.yml
+  vars:
+    edpm_container_state_remove: true
+    edpm_container_state_append: false
+    edpm_service_name: accel-drivers
+    edpm_container_standalone_service: "{{ _edpm_accel_retirement_record.unit_name }}"
+  when: not ansible_check_mode

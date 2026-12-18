@@ -1,0 +1,20 @@
+#!/usr/bin/python3
+import os
+import pathlib
+import sys
+import uuid
+
+
+controls = pathlib.Path(os.environ['EDPM_ACCEL_TEST_ROOT']) / 'controls'
+arguments = sys.argv[1:]
+if arguments[:3] != ['--readonly', '--connect', 'qemu:///system']:
+    raise SystemExit(2)
+if (controls / 'libvirt-unavailable').exists():
+    raise SystemExit('fixture libvirt unavailable')
+if arguments[3:] == ['list', '--uuid']:
+    print((controls / 'domains').read_text(), end='')
+elif len(arguments) == 5 and arguments[3] == 'dumpxml':
+    uuid.UUID(arguments[4])
+    print((controls / 'domain.xml').read_text(), end='')
+else:
+    raise SystemExit(2)

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+module=$(cat /driver-module)
+mkdir -p "/fixture-modules/$module"
+cat /driver-version > "/fixture-modules/$module/version"
+cat /driver-version > /run/edpm-driver-ready
+trap 'exit 0' TERM INT
+while :; do
+    sleep 5 &
+    wait "$!"
+done

@@ -1,0 +1,22 @@
+---
+- name: Remove only this role's failure inhibition after validation
+  become: true
+  ansible.builtin.file:
+    path: >-
+      {{ edpm_container_standalone_quadlet_dir | default('/etc/containers/systemd')
+      }}/edpm_{{ _edpm_accel_drivers_injector.unit_name }}.container.d/99-edpm-accel-failure.conf
+    state: absent
+  register: _edpm_accel_drivers_boot_restored
+
+- name: Regenerate boot activation without restarting running services
+  become: true
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: _edpm_accel_drivers_boot_restored is changed
+
+- name: Remove the current-boot exemption after regeneration
+  become: true
+  ansible.builtin.file:
+    path: "/run/edpm-accel-drivers/edpm_{{ _edpm_accel_drivers_injector.unit_name }}.allow"
+    state: absent
+  when: _edpm_accel_drivers_boot_restored is changed

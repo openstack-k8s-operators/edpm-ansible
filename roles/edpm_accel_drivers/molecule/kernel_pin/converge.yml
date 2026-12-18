@@ -14,6 +14,9 @@
     - role: "edpm_accel_drivers"
       vars:
         edpm_accel_drivers:
+          vendors:
+            nvidia_gpu:
+              enabled: true
           kernel_pin:
             enabled: true
             version: "{{ test_kernel_version }}"

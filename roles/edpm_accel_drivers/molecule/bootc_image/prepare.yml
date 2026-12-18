@@ -1,0 +1,106 @@
+---
+- name: Prepare inert baked-driver artifacts on a disposable host
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files: [vars.yml]
+  roles:
+    - role: ../../../../molecule/common/test_deps
+      test_deps_extra_packages: [rpm-build, dracut, cpio, kmod]
+  tasks:
+    - name: Inspect fixture paths before claiming them
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ accel_test_root }}"
+        - "/usr/lib/modules/{{ accel_test_kernel_release }}"
+      register: accel_image_reserved_paths
+
+    - name: Require unused image-fixture paths
+      ansible.builtin.assert:
+        that: not item.stat.exists
+      loop: "{{ accel_image_reserved_paths.results }}"
+
+    - name: Create the fixture directories
+      ansible.builtin.file:
+        path: "{{ accel_test_root }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop: [bin, python, archive, rpmbuild]
+
+    - name: Inspect the fixture package before claiming it
+      ansible.builtin.command:
+        argv: [rpm, -q, edpm-molecule-prebuilt-driver]
+      register: accel_image_existing_rpm
+      changed_when: false
+      failed_when: accel_image_existing_rpm.rc != 1
+
+    - name: Record fixture ownership before installing artifacts
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/owner"
+        content: edpm_accel_drivers/bootc_image
+        mode: '0644'
+
+    - name: Install the metadata command fixture
+      ansible.builtin.copy:
+        src: files/tools.py
+        dest: "{{ accel_test_root }}/tools.py"
+        mode: '0755'
+
+    - name: Expose metadata commands and reject mutating boot commands
+      ansible.builtin.file:
+        src: "{{ accel_test_root }}/tools.py"
+        dest: "{{ accel_test_root }}/bin/{{ item }}"
+        state: link
+      loop: [uname, modinfo, modprobe, rpm, bootc, dnf, dracut, grubby, grub2-mkconfig]
+
+    - name: Install the shared synthetic kernel observer
+      ansible.builtin.copy:
+        src: ../bootc_container/files/sitecustomize.py
+        dest: "{{ accel_test_root }}/python/sitecustomize.py"
+        mode: '0644'
+
+    - name: Initialize read-only validation evidence
+      ansible.builtin.copy:
+        dest: "{{ accel_test_root }}/{{ item.path }}"
+        content: "{{ item.content }}"
+        mode: '0644'
+      loop:
+        - {path: metadata.json, content: '{}'}
+        - {path: cmdline, content: 'module_blacklist=nouveau'}
+        - {path: boot-id, content: baked-image-boot}
+
+    - name: Copy the inert module RPM specification
+      ansible.builtin.copy:
+        src: files/mock-driver.spec
+        dest: "{{ accel_test_root }}/mock-driver.spec"
+        mode: '0644'
+
+    - name: Build a real RPM containing only the inert module artifact
+      ansible.builtin.command:
+        argv:
+          - rpmbuild
+          - --define
+          - "_topdir {{ accel_test_root }}/rpmbuild"
+          - --define
+          - "kernel_release {{ accel_test_kernel_release }}"
+          - -bb
+          - "{{ accel_test_root }}/mock-driver.spec"
+      changed_when: true
+
+    - name: Install the fixture RPM without configuring repositories
+      ansible.builtin.command:
+        argv: [rpm, -i, "{{ accel_test_root }}/rpmbuild/RPMS/noarch/edpm-molecule-prebuilt-driver-1.0-1.noarch.rpm"]
+      changed_when: true
+
+    - name: Create an unowned negative-case payload
+      ansible.builtin.copy:
+        src: "{{ accel_image_module }}"
+        dest: "/usr/lib/modules/{{ accel_test_kernel_release }}/extra/unowned.ko"
+        remote_src: true
+        mode: '0644'
+
+    - name: Build the matching initramfs fixture
+      ansible.builtin.include_tasks: initramfs.yml
+      vars:
+        accel_image_payload: matching
