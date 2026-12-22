@@ -107,6 +107,10 @@ the primary use case and the most probable set of parameters.
 Unit tests should cover use case that is present in one of the roles utilizing
 the plugin. Percentual coverage of the code is not a consideration by itself.
 
+Keep plugin unit tests in the repository-level ``tests/`` directory. Follow
+:ref:`role-unit-tests` for the shared Python test environment and full-suite
+command.
+
 
 .. note::
 
