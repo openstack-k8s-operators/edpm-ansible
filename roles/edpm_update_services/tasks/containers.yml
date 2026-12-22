@@ -6,6 +6,9 @@
     tasks_from: login.yml
     apply:
       become: true
+      tags:
+        - edpm_podman
+        - edpm_update_services
   tags:
     - edpm_podman
     - edpm_update_services
@@ -16,6 +19,9 @@
     tasks_from: update.yml
     apply:
       become: true
+      tags:
+        - edpm_iscsid
+        - edpm_update_services
   tags:
     - edpm_iscsid
     - edpm_update_services
@@ -28,6 +34,9 @@
     tasks_from: update.yml
     apply:
       become: true
+      tags:
+        - edpm_ovn
+        - edpm_update_services
   tags:
     - edpm_ovn
     - edpm_update_services
@@ -39,6 +48,9 @@
     tasks_from: run.yml
     apply:
       become: true
+      tags:
+        - edpm_ovn
+        - edpm_update_services
   tags:
     - edpm_ovn
     - edpm_update_services
@@ -48,6 +60,10 @@
   ansible.builtin.include_role:
     name: osp.edpm.edpm_frr
     tasks_from: update.yml
+    apply:
+      tags:
+        - edpm_frr
+        - edpm_update_services
   tags:
     - edpm_frr
     - edpm_update_services
@@ -59,6 +75,9 @@
     tasks_from: run.yml
     apply:
       become: true
+      tags:
+        - edpm_frr
+        - edpm_update_services
   tags:
     - edpm_frr
     - edpm_update_services
@@ -68,6 +87,10 @@
   ansible.builtin.include_role:
     name: osp.edpm.edpm_ovn_bgp_agent
     tasks_from: update.yml
+    apply:
+      tags:
+        - edpm_ovn_bgp_agent
+        - edpm_update_services
   tags:
     - edpm_ovn_bgp_agent
     - edpm_update_services
@@ -79,6 +102,9 @@
     tasks_from: run.yml
     apply:
       become: true
+      tags:
+        - edpm_ovn_bgp_agent
+        - edpm_update_services
   tags:
     - edpm_ovn_bgp_agent
     - edpm_update_services
@@ -88,6 +114,10 @@
   ansible.builtin.include_role:
     name: osp.edpm.edpm_neutron_metadata
     tasks_from: update.yml
+    apply:
+      tags:
+        - edpm_neutron_metadata
+        - edpm_update_services
   tags:
     - edpm_neutron_metadata
     - edpm_update_services
@@ -99,6 +129,9 @@
     tasks_from: run.yml
     apply:
       become: true
+      tags:
+        - edpm_neutron_metadata
+        - edpm_update_services
   tags:
     - edpm_neutron_metadata
     - edpm_update_services
@@ -108,6 +141,10 @@
   ansible.builtin.include_role:
     name: osp.edpm.edpm_neutron_ovn
     tasks_from: update.yml
+    apply:
+      tags:
+        - edpm_neutron_ovn
+        - edpm_update_services
   tags:
     - edpm_neutron_ovn
     - edpm_update_services
@@ -119,6 +156,9 @@
     tasks_from: run.yml
     apply:
       become: true
+      tags:
+        - edpm_neutron_ovn
+        - edpm_update_services
   tags:
     - edpm_neutron_ovn
     - edpm_update_services
@@ -130,6 +170,9 @@
     tasks_from: update.yml
     apply:
       become: true
+      tags:
+        - edpm_multipathd
+        - edpm_update_services
   tags:
     - edpm_multipathd
     - edpm_update_services
@@ -140,6 +183,10 @@
   ansible.builtin.include_role:
     name: osp.edpm.edpm_nova
     tasks_from: update.yml
+    apply:
+      tags:
+        - edpm_nova
+        - edpm_update_services
   tags:
     - edpm_nova
     - edpm_update_services
@@ -151,6 +198,9 @@
     tasks_from: install.yml
     apply:
       become: true
+      tags:
+        - edpm_nova
+        - edpm_update_services
   tags:
     - edpm_nova
     - edpm_update_services
@@ -160,6 +210,10 @@
   ansible.builtin.include_role:
     name: osp.edpm.edpm_neutron_sriov
     tasks_from: update.yml
+    apply:
+      tags:
+        - edpm_neutron_sriov
+        - edpm_update_services
   tags:
     - edpm_neutron_sriov
     - edpm_update_services
@@ -171,6 +225,9 @@
     tasks_from: run.yml
     apply:
       become: true
+      tags:
+        - edpm_neutron_sriov
+        - edpm_update_services
   tags:
     - edpm_neutron_sriov
     - edpm_update_services
@@ -180,6 +237,10 @@
   ansible.builtin.include_role:
     name: osp.edpm.edpm_neutron_dhcp
     tasks_from: update.yml
+    apply:
+      tags:
+        - edpm_neutron_dhcp
+        - edpm_update_services
   tags:
     - edpm_neutron_dhcp
     - edpm_update_services
@@ -191,6 +252,12 @@
     tasks_from: run.yml
     apply:
       become: true
+      tags:
+        - edpm_neutron_dhcp
+        - edpm_update_services
+  tags:
+    - edpm_neutron_dhcp
+    - edpm_update_services
   when: '"neutron-dhcp" in edpm_update_services_running_services'
 
 - name: Updates configs for edpm_telemetry role
@@ -199,6 +266,9 @@
     tasks_from: update.yml
     apply:
       become: true
+      tags:
+        - edpm_telemetry
+        - edpm_update_services
   tags:
     - edpm_telemetry
     - edpm_update_services
@@ -210,6 +280,9 @@
     tasks_from: install.yml
     apply:
       become: true
+      tags:
+        - edpm_telemetry
+        - edpm_update_services
   tags:
     - edpm_telemetry
     - edpm_update_services
@@ -221,6 +294,9 @@
     tasks_from: update.yml
     apply:
       become: true
+      tags:
+        - edpm_telemetry_power_monitoring
+        - edpm_update_services
   tags:
     - edpm_telemetry_power_monitoring
     - edpm_update_services
@@ -232,6 +308,9 @@
     tasks_from: install.yml
     apply:
       become: true
+      tags:
+        - edpm_telemetry_power_monitoring
+        - edpm_update_services
   tags:
     - edpm_telemetry_power_monitoring
     - edpm_update_services
