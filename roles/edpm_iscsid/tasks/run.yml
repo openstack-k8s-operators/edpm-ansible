@@ -27,3 +27,8 @@
     name: iscsid
     state: started
     enabled: true
+    # Make sure a drop-in written earlier in the play (e.g. the start
+    # timeout) is applied before the service is started, otherwise an
+    # adopted host with many sessions could still be killed at the default
+    # 90 seconds before the restart handler runs.
+    daemon_reload: "{{ _edpm_iscsid_systemd_dropin.changed | default(false) | bool }}"
