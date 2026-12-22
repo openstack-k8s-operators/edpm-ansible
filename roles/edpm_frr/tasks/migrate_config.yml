@@ -1,0 +1,117 @@
+---
+# Copyright 2023 Red Hat, Inc.
+# All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License"); you may
+# not use this file except in compliance with the License. You may obtain
+# a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+# WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+# License for the specific language governing permissions and limitations
+# under the License.
+
+- name: Ensure new config directory exists
+  become: true
+  ansible.builtin.file:
+    path: "{{ edpm_frr_config_basedir }}"
+    state: directory
+    setype: "container_file_t"
+    mode: "0755"
+
+- name: Ensure config subdirectory exists
+  become: true
+  ansible.builtin.file:
+    path: "{{ edpm_frr_config_basedir }}/etc/frr"
+    state: directory
+    setype: "container_file_t"
+    mode: "0755"
+
+- name: Check if old config directory exists
+  become: true
+  ansible.builtin.stat:
+    path: /var/lib/config-data/ansible-generated/frr
+  register: edpm_frr_old_config_dir
+
+- name: Move config files from old location to new location
+  become: true
+  vars:
+    _edpm_frr_legacy_config_dir: "{{ edpm_frr_old_config_dir.stat.path }}"
+  when:
+    - edpm_frr_old_config_dir.stat.exists
+    - edpm_frr_old_config_dir.stat.isdir
+  block:
+    - name: Check old and current FRR configurations
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        checksum_algorithm: sha256
+      loop:
+        - "{{ _edpm_frr_legacy_config_dir }}/etc/frr/frr.conf"
+        - "{{ edpm_frr_config_basedir }}/etc/frr/frr.conf"
+        - "{{ _edpm_frr_legacy_config_dir }}/etc/frr/vtysh.conf"
+        - "{{ edpm_frr_config_basedir }}/etc/frr/vtysh.conf"
+        - "{{ _edpm_frr_legacy_config_dir }}/etc/frr/daemons"
+        - "{{ edpm_frr_config_basedir }}/etc/frr/daemons"
+      register: _edpm_frr_config_stats
+
+    - name: Reset FRR configuration conflict flag
+      ansible.builtin.set_fact:
+        _edpm_frr_legacy_config_conflict: false
+
+    - name: Identify conflicting FRR configurations
+      ansible.builtin.set_fact:
+        _edpm_frr_legacy_config_conflict: true
+      loop: "{{ _edpm_frr_config_stats.results | batch(2) | list }}"
+      loop_control:
+        label: "{{ item[0].item }}"
+      when:
+        - item[0].stat.exists
+        - >-
+          item[0].stat.checksum is not defined or
+          (item[1].stat.exists and
+           (item[1].stat.checksum is not defined or
+            item[0].stat.checksum != item[1].stat.checksum))
+
+    - name: Find config files in old location
+      ansible.builtin.find:
+        paths: "{{ _edpm_frr_legacy_config_dir }}"
+        file_type: file
+        recurse: true
+      register: edpm_frr_old_config_files
+
+    - name: Copy config files to new location
+      ansible.builtin.copy:
+        src: "{{ item.path }}"
+        dest: "{{ edpm_frr_config_basedir }}/{{ item.path[(_edpm_frr_legacy_config_dir | length + 1):] }}"
+        remote_src: true
+        force: >-
+          {{ item.path not in [_edpm_frr_legacy_config_dir ~ '/etc/frr/frr.conf',
+                               _edpm_frr_legacy_config_dir ~ '/etc/frr/vtysh.conf',
+                               _edpm_frr_legacy_config_dir ~ '/etc/frr/daemons'] }}
+        setype: "container_file_t"
+        mode: "0644"
+      loop: "{{ edpm_frr_old_config_files.files }}"
+
+    - name: Preserve old config directory when FRR configurations differ
+      ansible.builtin.debug:
+        msg: "Legacy FRR configuration files differ or cannot be compared and remain in {{ _edpm_frr_legacy_config_dir }}."
+      when: _edpm_frr_legacy_config_conflict
+
+    - name: Remove old config directory when FRR configurations do not conflict
+      ansible.builtin.file:
+        path: "{{ _edpm_frr_legacy_config_dir }}"
+        state: absent
+      when: not _edpm_frr_legacy_config_conflict
+
+- name: Ensure FRR vtysh configuration exists
+  become: true
+  ansible.builtin.template:
+    src: config/vtysh.conf.j2
+    dest: "{{ edpm_frr_config_basedir }}/etc/frr/vtysh.conf"
+    force: false
+    mode: '0644'
+    selevel: s0
+    setype: container_file_t

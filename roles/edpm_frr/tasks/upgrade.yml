@@ -39,6 +39,12 @@
     path: "/etc/systemd/system/edpm_frr.service"
     state: absent
 
+- name: Prepare and migrate FRR configuration for upgrade
+  ansible.builtin.import_tasks: migrate_config.yml
+  tags:
+    - edpm_frr
+    - edpm_upgrade_services
+
 - name: Redeploy FRR service after upgrade tasks
   ansible.builtin.include_tasks:
     file: run.yml
