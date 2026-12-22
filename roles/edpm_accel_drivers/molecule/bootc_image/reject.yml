@@ -1,0 +1,43 @@
+---
+- name: Supply controlled image metadata and boot policy
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/{{ item.path }}"
+    content: "{{ item.content }}"
+    mode: '0644'
+  loop:
+    - path: metadata.json
+      content: "{{ accel_image_case.metadata | default({}) | to_json }}"
+    - path: cmdline
+      content: "{{ accel_image_case.cmdline | default('module_blacklist=nouveau') }}"
+
+- name: Reset expected image validation failure
+  ansible.builtin.set_fact:
+    accel_image_rejected: false
+
+- name: Execute baked-driver validation with invalid evidence
+  block:
+    - name: Apply the image validation case
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_accel_drivers
+      vars:
+        edpm_accel_drivers: "{{ accel_image_config | combine(accel_image_case.override | default({}), recursive=true) }}"
+  rescue:
+    - name: Require the intended image validation failure
+      ansible.builtin.assert:
+        that: accel_image_case.message in ansible_failed_result.msg
+    - name: Record the validation refusal
+      ansible.builtin.set_fact:
+        accel_image_rejected: true
+
+- name: Require rejection of invalid image evidence
+  ansible.builtin.assert:
+    that: accel_image_rejected
+
+- name: Restore valid image metadata and kernel-only suppression
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/{{ item.path }}"
+    content: "{{ item.content }}"
+    mode: '0644'
+  loop:
+    - {path: metadata.json, content: '{}'}
+    - {path: cmdline, content: 'module_blacklist=nouveau'}

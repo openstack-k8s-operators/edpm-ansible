@@ -1,0 +1,26 @@
+---
+- name: Reset expected cleanup failure
+  ansible.builtin.set_fact:
+    accel_test_cleanup_failed: false
+
+- name: Exercise the cleanup service through its public entry point
+  block:
+    - name: Apply requested accelerator retirement
+      ansible.builtin.include_role:
+        name: osp.edpm.edpm_cleanup
+      vars:
+        edpm_service_types: "{{ accel_test_retirement.services | default(['accel-drivers']) }}"
+        edpm_cleanup_accel_injectors: "{{ accel_test_retirement.targets | default([]) }}"
+  rescue:
+    - name: Require the expected retirement refusal
+      ansible.builtin.assert:
+        that:
+          - accel_test_retirement.message is defined
+          - accel_test_retirement.message in ansible_failed_result.msg | string
+    - name: Record the observed cleanup refusal
+      ansible.builtin.set_fact:
+        accel_test_cleanup_failed: true
+
+- name: Verify cleanup success or refusal as requested
+  ansible.builtin.assert:
+    that: accel_test_cleanup_failed == (accel_test_retirement.message is defined)

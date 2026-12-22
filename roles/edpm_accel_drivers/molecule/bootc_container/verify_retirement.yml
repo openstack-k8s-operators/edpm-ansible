@@ -1,0 +1,324 @@
+---
+- name: Snapshot both running injectors before retirement probes
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ item }}"]
+  loop: ["{{ accel_test_name }}", "{{ accel_test_peer }}"]
+  register: accel_test_retirement_before
+  changed_when: false
+
+- name: Snapshot the shared registry and native profile
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file }}"
+  register: accel_test_retirement_registry
+
+- name: Snapshot the owned boot source
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    checksum_algorithm: sha256
+  loop:
+    - "/etc/containers/systemd/edpm_{{ accel_test_name }}.container"
+  register: accel_test_retirement_boot_files
+
+- name: Read the native profile for restoration between negative cases
+  ansible.builtin.slurp:
+    src: "{{ accel_test_root }}/controls/profile.xml"
+  register: accel_test_native_profile
+
+- name: Prepare the optional PCI-variant control directory
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/sys/pci/0000:01:00.0/nvidia"
+    state: directory
+    mode: '0755'
+
+- name: Require fail-closed retirement for all GPU users and unsupported profiles
+  ansible.builtin.include_tasks: retirement_refusal.yml
+  loop:
+    - path: controls/profile.xml
+      content: "{{ accel_test_native_profile.content | b64decode | replace('<processes></processes>', '<processes><process_info><pid>12345</pid><type>C</type></process_info></processes>') }}"
+      restore: "{{ accel_test_native_profile.content | b64decode }}"
+      message: GPU workloads in use
+    - path: controls/profile.xml
+      content: "{{ accel_test_native_profile.content | b64decode | replace('<processes></processes>', '<processes><process_info><pid>12345</pid><type>G</type></process_info></processes>') }}"
+      restore: "{{ accel_test_native_profile.content | b64decode }}"
+      message: GPU workloads in use
+    - path: controls/profile.xml
+      content: "{{ accel_test_native_profile.content | b64decode | replace('<processes></processes>', '<processes><process_info><pid>12345</pid><type>O</type></process_info></processes>') }}"
+      restore: "{{ accel_test_native_profile.content | b64decode }}"
+      message: GPU workloads in use
+    - path: controls/profile.xml
+      content: "{{ accel_test_native_profile.content | b64decode | replace('<processes></processes>', '<processes><process_info><pid>unknown</pid><type>G</type></process_info></processes>') }}"
+      restore: "{{ accel_test_native_profile.content | b64decode }}"
+      message: Unverifiable GPU process-list output
+    - path: controls/profile.xml
+      content: "{{ accel_test_native_profile.content | b64decode | replace('<processes></processes>', '') }}"
+      restore: "{{ accel_test_native_profile.content | b64decode }}"
+      message: Missing or duplicate NVIDIA process table
+    - path: controls/profile.xml
+      content: "{{ accel_test_native_profile.content | b64decode | replace('<processes></processes>', '<processes>N/A</processes>') }}"
+      restore: "{{ accel_test_native_profile.content | b64decode }}"
+      message: Unverifiable NVIDIA process table
+    - path: controls/profile.xml
+      content: "{{ accel_test_native_profile.content | b64decode | replace('<virtualization_mode>None</virtualization_mode>', '<virtualization_mode>VGPU</virtualization_mode>') }}"
+      restore: "{{ accel_test_native_profile.content | b64decode }}"
+      message: NVIDIA guest or unknown profile
+    - path: controls/profile.xml
+      content: "{{ accel_test_native_profile.content | b64decode | replace('<virtualization_mode>None</virtualization_mode>', '<virtualization_mode>Host VGPU</virtualization_mode>') }}"
+      restore: "{{ accel_test_native_profile.content | b64decode }}"
+      message: NVIDIA guest or unknown profile
+    - path: sys/pci/0000:01:00.0/driver_override
+      content: nvgrace_gpu_vfio_pci
+      restore: '(null)'
+      message: conflicting PCI driver override
+    - path: sys/pci/0000:01:00.0/driver_override
+      kind: absent
+      restore: '(null)'
+      message: Cannot establish native GPU ownership
+    - path: sys/pci/0000:01:00.0/nvidia/current_vgpu_type
+      content: '0'
+      guest_assignment: true
+      message: GPU workloads in use by active domains
+    - path: sys/pci/0000:01:00.0/nvidia/current_vgpu_type
+      content: '560'
+      guest_assignment: true
+      message: GPU workloads in use by active domains
+    - path: sys/pci/0000:01:00.0/nvidia/creatable_vgpu_types
+      content: ''
+      guest_assignment: true
+      message: GPU workloads in use by active domains
+    - path: sys/pci/0000:01:00.0/mdev_supported_types
+      kind: directory
+      guest_assignment: true
+      message: GPU workloads in use by active domains
+    - path: sys/module/nvidia_vgpu_vfio
+      kind: directory
+      guest_assignment: true
+      message: GPU workloads in use by active domains
+    - path: sys/pci/0000:01:00.0/vfio-dev
+      kind: directory
+      guest_assignment: true
+      message: GPU workloads in use by active domains
+    - path: controls/domains
+      content: '11111111-1111-4111-8111-111111111111'
+      restore: ''
+      message: GPU workloads in use by active domains
+    - path: controls/domain.xml
+      content: '<domain>'
+      restore: '<domain type="kvm" id="1"><uuid>11111111-1111-4111-8111-111111111111</uuid><name>gpu-guest</name><devices><hostdev type="pci"><source><address domain="0x0000" bus="0x01" slot="0x00" function="0x0"/></source></hostdev></devices></domain>'
+      guest_assignment: true
+      message: Cannot verify active guest assignments
+    - path: controls/libvirt-unavailable
+      content: ''
+      message: Cannot verify active guest assignments
+    - path: controls/domains
+      content: '11111111-1111-4111-8111-111111111111'
+      restore: ''
+      modules_absent: true
+      message: GPU workloads in use by active domains
+  loop_control:
+    loop_var: accel_test_refusal
+    label: "{{ accel_test_refusal.path }}: {{ accel_test_refusal.message }}"
+
+- name: Reject silent vendor removal while preserving the other vendor
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection:
+      override:
+        vendors:
+          nvidia_gpu:
+            enabled: false
+            injector: {image: ''}
+      message: An owned injector is absent
+
+- name: Keep a refused injector inhibited for cleanup rather than redeployment
+  ansible.builtin.include_tasks: retirement_refusal.yml
+  vars:
+    accel_test_refusal:
+      path: sys/pci/0000:01:00.0/nvidia/current_vgpu_type
+      content: '0'
+      guest_assignment: true
+      message: GPU workloads in use by active domains
+      continue_retirement: true
+
+- name: Model an idle vGPU injector without a working GPU CLI
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/sys/pci/0000:01:00.0/nvidia/current_vgpu_type"
+    content: '0'
+    mode: '0644'
+
+- name: Make the GPU CLI unavailable for passthrough
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/profile.xml"
+    content: GPU CLI unavailable
+    mode: '0644'
+
+- name: Retire only the idle vGPU NVIDIA injector
+  ansible.builtin.include_tasks: retire.yml
+  vars:
+    accel_test_retirement:
+      targets: [{vendor: nvidia_gpu}]
+      message: maintenance reboot
+
+- name: Restore the native profile for replacement checks
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/profile.xml"
+    content: "{{ accel_test_native_profile.content | b64decode }}"
+    mode: '0644'
+
+- name: Remove the synthetic vGPU interface
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/sys/pci/0000:01:00.0/nvidia/current_vgpu_type"
+    state: absent
+
+- name: Read the retained maintenance checkpoint
+  ansible.builtin.slurp:
+    src: "/var/lib/edpm-config/accel-driver-retirements/nvidia_gpu/{{ accel_test_name }}.json"
+  register: accel_test_checkpoint
+
+- name: Read the registry after targeted removal
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file }}"
+  register: accel_test_retired_registry
+
+- name: Inspect removed injector sources, inhibition and identity files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "/etc/containers/systemd/edpm_{{ accel_test_name }}.container"
+    - "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/99-edpm-accel-failure.conf"
+    - "/run/edpm-accel-drivers/edpm_{{ accel_test_name }}.allow"
+    - "{{ edpm_container_standalone_quadlet_staging_dir }}/edpm_{{ accel_test_name }}.container"
+    - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-policy.json"
+    - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-loaded.json"
+  register: accel_test_retired_paths
+
+- name: Require teardown to remove owned boot sources, inhibition and policy
+  ansible.builtin.assert:
+    that: not item.stat.exists
+  loop: "{{ accel_test_retired_paths.results }}"
+
+- name: Inspect the retired container
+  ansible.builtin.command:
+    argv: [podman, container, exists, "{{ accel_test_name }}"]
+  register: accel_test_retired_container
+  changed_when: false
+  failed_when: false
+
+- name: Inspect the preserved peer
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ accel_test_peer }}"]
+  register: accel_test_retirement_peer
+  changed_when: false
+
+- name: Require targeted teardown with retained evidence and an unchanged peer
+  ansible.builtin.assert:
+    that:
+      - (accel_test_checkpoint.content | b64decode | from_json).phase == 'retired'
+      - (accel_test_retired_registry.content | b64decode | from_yaml).services['accel-drivers'].containers == [accel_test_peer]
+      - accel_test_retired_container.rc == 1
+      - peer.Id == original.Id
+      - peer.State.StartedAt == original.State.StartedAt
+      - peer.State.Running
+  vars:
+    peer: "{{ (accel_test_retirement_peer.stdout | from_json) | first }}"
+    original: "{{ (accel_test_initial_peer.stdout | from_json) | first }}"
+
+- name: Retry completed teardown without forgetting its maintenance boundary
+  ansible.builtin.include_tasks: retire.yml
+  vars:
+    accel_test_retirement:
+      targets: [{vendor: nvidia_gpu}]
+      message: maintenance reboot
+
+- name: Reject replacement on the retirement boot
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection: {override: {}, message: maintenance reboot}
+
+- name: Stop the dummy peer before simulating a maintenance boot
+  ansible.builtin.systemd:
+    name: "edpm_{{ accel_test_peer }}.service"
+    state: stopped
+
+- name: Advance only the synthetic boot identity
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/boot-id"
+    content: fixture-boot-2
+    mode: '0644'
+
+- name: Reject a new boot when old modules still remain
+  ansible.builtin.include_tasks: reject.yml
+  vars:
+    accel_test_rejection: {override: {}, message: modules still loaded}
+
+- name: Model an unloaded module family after maintenance
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/sys/module/{{ item }}"
+    state: absent
+  loop: [nvidia, edpm_test_amdgpu]
+
+- name: Complete post-reboot cleanup through the cleanup service
+  ansible.builtin.include_tasks: retire.yml
+  vars:
+    accel_test_retirement: {}
+
+- name: Deploy the fixed-name replacement after the verified maintenance boundary
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_accel_drivers
+  vars:
+    edpm_accel_drivers: "{{ accel_test_current_config }}"
+
+- name: Read fresh replacement identity and completed checkpoint
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop:
+    - "/var/lib/openstack/accel-drivers/{{ accel_test_name }}-loaded.json"
+    - "/var/lib/edpm-config/accel-driver-retirements/nvidia_gpu/{{ accel_test_name }}.json"
+    - "{{ edpm_container_state_file }}"
+  register: accel_test_replacement_evidence
+
+- name: Require fresh readiness and preserved peer registration
+  ansible.builtin.assert:
+    that:
+      - identity.boot_id == 'fixture-boot-2'
+      - identity.version == '2.0'
+      - checkpoint.phase == 'replaced'
+      - checkpoint.replacement.unit_name == accel_test_name
+      - registry.services['accel-drivers'].containers | sort == [accel_test_peer, accel_test_name] | sort
+  vars:
+    identity: "{{ accel_test_replacement_evidence.results[0].content | b64decode | from_json }}"
+    checkpoint: "{{ accel_test_replacement_evidence.results[1].content | b64decode | from_json }}"
+    registry: "{{ accel_test_replacement_evidence.results[2].content | b64decode | from_yaml }}"
+
+- name: Model complete supplied-module absence for service omission
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/sys/module/{{ item }}"
+    state: absent
+  loop: [nvidia, edpm_test_amdgpu]
+
+- name: Retire all registered injectors when accelerator management is omitted
+  ansible.builtin.include_tasks: retire.yml
+  vars:
+    accel_test_retirement:
+      services: []
+      message: maintenance reboot
+
+- name: Model the final no-replacement maintenance boot
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/boot-id"
+    content: fixture-boot-3
+    mode: '0644'
+
+- name: Complete retirement even when no replacement is requested
+  ansible.builtin.include_tasks: retire.yml
+  vars:
+    accel_test_retirement:
+      services: []
+
+- name: Read the final service registry
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file }}"
+  register: accel_test_final_registry
+
+- name: Require complete explicit retirement
+  ansible.builtin.assert:
+    that: "'accel-drivers' not in (accel_test_final_registry.content | b64decode | from_yaml).services"

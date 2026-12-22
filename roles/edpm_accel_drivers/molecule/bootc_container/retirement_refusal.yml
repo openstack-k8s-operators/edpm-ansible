@@ -1,0 +1,149 @@
+---
+- name: Record current startup permission before the refusal
+  ansible.builtin.stat:
+    path: "/run/edpm-accel-drivers/edpm_{{ accel_test_name }}.allow"
+  register: accel_test_retirement_permission_before
+
+- name: Hide only synthetic module evidence for the absence case
+  ansible.builtin.command:
+    argv: [mv, "{{ accel_test_root }}/sys/module/nvidia", "{{ accel_test_root }}/hidden-nvidia-module"]
+  changed_when: true
+  when: accel_test_refusal.modules_absent | default(false)
+
+- name: Supply an active guest when the case requires an assignment
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/domains"
+    content: "11111111-1111-4111-8111-111111111111\n"
+    mode: '0644'
+  when: accel_test_refusal.guest_assignment | default(false)
+
+- name: Supply a busy, guest-capable or uninspectable fixture profile
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/{{ accel_test_refusal.path }}"
+    content: "{{ accel_test_refusal.content }}"
+    mode: '0644'
+  when: accel_test_refusal.kind | default('file') == 'file'
+
+- name: Model a missing attribute or a VFIO interface directory
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/{{ accel_test_refusal.path }}"
+    state: "{{ accel_test_refusal.kind }}"
+  when: accel_test_refusal.kind | default('file') != 'file'
+
+- name: Refuse unsafe retirement before persistence or shutdown
+  ansible.builtin.include_tasks: retire.yml
+  vars:
+    accel_test_retirement:
+      targets: [{vendor: nvidia_gpu}]
+      message: "{{ accel_test_refusal.message }}"
+
+- name: Read the registry after refusal
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file }}"
+  register: accel_test_refused_registry
+
+- name: Inspect checkpoint and boot-activation side effects
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "/var/lib/edpm-config/accel-driver-retirements/nvidia_gpu/{{ accel_test_name }}.json"
+    - "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/99-edpm-accel-failure.conf"
+    - "/run/edpm-accel-drivers/edpm_{{ accel_test_name }}.allow"
+    - "/etc/containers/systemd/edpm_{{ accel_test_peer }}.container.d/99-edpm-accel-failure.conf"
+  register: accel_test_refused_paths
+
+- name: Inspect both containers after refused retirement
+  ansible.builtin.command:
+    argv: [podman, inspect, "{{ item.item }}"]
+  loop: "{{ accel_test_retirement_before.results }}"
+  register: accel_test_refused_containers
+  changed_when: false
+
+- name: Require refusal to preserve both running injectors
+  ansible.builtin.assert:
+    that:
+      - current.Id == original.Id
+      - current.State.StartedAt == original.State.StartedAt
+      - current.State.Running
+  vars:
+    current: "{{ (item.stdout | from_json) | first }}"
+    original: "{{ (item.item.stdout | from_json) | first }}"
+  loop: "{{ accel_test_refused_containers.results }}"
+
+- name: Require isolated next-boot inhibition without retirement mutation
+  ansible.builtin.assert:
+    that:
+      - accel_test_refused_registry.content == accel_test_retirement_registry.content
+      - not accel_test_refused_paths.results[0].stat.exists
+      - accel_test_refused_paths.results[1].stat.exists == (not (accel_test_refusal.modules_absent | default(false) | bool))
+      - not accel_test_refused_paths.results[3].stat.exists
+
+- name: Require current-boot permission for the inhibited injector
+  ansible.builtin.assert:
+    that: accel_test_refused_paths.results[2].stat.exists
+  when: not (accel_test_refusal.modules_absent | default(false) | bool)
+
+- name: Preserve startup permission when no driver module is loaded
+  ansible.builtin.assert:
+    that:
+      - accel_test_refused_paths.results[2].stat.exists == accel_test_retirement_permission_before.stat.exists
+      - accel_test_refused_paths.results[2].stat.checksum | default('') == accel_test_retirement_permission_before.stat.checksum | default('')
+  when: accel_test_refusal.modules_absent | default(false) | bool
+
+- name: Inspect the retained boot source after refusal
+  ansible.builtin.stat:
+    path: "{{ item.item }}"
+    checksum_algorithm: sha256
+  loop: "{{ accel_test_retirement_boot_files.results }}"
+  register: accel_test_refused_boot_files
+
+- name: Require the original boot source to remain unchanged
+  ansible.builtin.assert:
+    that:
+      - item.stat.exists == item.item.stat.exists
+      - item.stat.checksum | default('') == item.item.stat.checksum | default('')
+  loop: "{{ accel_test_refused_boot_files.results }}"
+
+- name: Restore the native idle profile fixture
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/{{ accel_test_refusal.path }}"
+    content: "{{ accel_test_refusal.restore }}"
+    mode: '0644'
+  when: accel_test_refusal.restore is defined
+
+- name: Remove transient PCI-variant evidence
+  ansible.builtin.file:
+    path: "{{ accel_test_root }}/{{ accel_test_refusal.path }}"
+    state: absent
+  when: accel_test_refusal.restore is not defined
+
+- name: Release the synthetic guest after the refusal check
+  ansible.builtin.copy:
+    dest: "{{ accel_test_root }}/controls/domains"
+    content: ''
+    mode: '0644'
+  when: accel_test_refusal.guest_assignment | default(false)
+
+- name: Restore synthetic module evidence after the absence case
+  ansible.builtin.command:
+    argv: [mv, "{{ accel_test_root }}/hidden-nvidia-module", "{{ accel_test_root }}/sys/module/nvidia"]
+  changed_when: true
+  when: accel_test_refusal.modules_absent | default(false)
+
+- name: Cancel the failed retirement through ordinary deployment recovery
+  ansible.builtin.include_role:
+    name: osp.edpm.edpm_accel_drivers
+  vars:
+    edpm_accel_drivers: "{{ accel_test_current_config | default(accel_test_config) }}"
+  when: not (accel_test_refusal.continue_retirement | default(false) | bool)
+
+- name: Inspect boot activation after ordinary recovery
+  ansible.builtin.stat:
+    path: "/etc/containers/systemd/edpm_{{ accel_test_name }}.container.d/99-edpm-accel-failure.conf"
+  register: accel_test_retirement_recovered_gate
+  when: not (accel_test_refusal.continue_retirement | default(false) | bool)
+
+- name: Require successful redeployment to clear the retirement inhibitor
+  ansible.builtin.assert:
+    that: not accel_test_retirement_recovered_gate.stat.exists
+  when: not (accel_test_refusal.continue_retirement | default(false) | bool)

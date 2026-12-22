@@ -1,0 +1,37 @@
+---
+- name: Inspect the per-unit fixture ownership marker
+  ansible.builtin.stat:
+    path: "{{ accel_test_root }}/owned-{{ accel_test_unit }}"
+  register: accel_test_owned_unit
+
+- name: Remove the owned dummy unit and container
+  when: accel_test_owned_unit.stat.exists
+  block:
+    - name: Stop the dummy service
+      ansible.builtin.systemd:
+        name: "edpm_{{ accel_test_unit }}.service"
+        state: stopped
+      failed_when: false
+
+    - name: Remove only scenario-owned service files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/etc/containers/systemd/edpm_{{ accel_test_unit }}.container"
+        - "/etc/containers/systemd/edpm_{{ accel_test_unit }}.container.d"
+        - "/etc/systemd/system/edpm_{{ accel_test_unit }}.service.d"
+        - "/var/lib/openstack/accel-drivers/{{ accel_test_unit }}-policy.py"
+        - "/var/lib/openstack/accel-drivers/{{ accel_test_unit }}-policy.json"
+        - "/var/lib/openstack/accel-drivers/{{ accel_test_unit }}-loaded.json"
+        - "/run/edpm-accel-drivers/edpm_{{ accel_test_unit }}.allow"
+
+    - name: Reload only after removing fixture sources
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Remove the dummy container if retained
+      ansible.builtin.command:
+        argv: [podman, rm, --force, --ignore, "{{ accel_test_unit }}"]
+      register: accel_test_removed_container
+      changed_when: accel_test_removed_container.stdout | length > 0

@@ -1,0 +1,64 @@
+---
+- name: Inspect the deployed service registry before supply changes
+  become: true
+  ansible.builtin.stat:
+    path: "{{ edpm_container_state_file | default('/var/lib/edpm-config/deployed_services.yaml') }}"
+  register: _edpm_accel_retirement_registry
+
+- name: Require a regular service registry
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_retirement_registry.stat.isreg | default(false)
+      - not _edpm_accel_retirement_registry.stat.islnk | default(false)
+  when: _edpm_accel_retirement_registry.stat.exists
+
+- name: Read the deployed registry before supply changes
+  become: true
+  ansible.builtin.slurp:
+    src: "{{ edpm_container_state_file | default('/var/lib/edpm-config/deployed_services.yaml') }}"
+  register: _edpm_accel_retirement_registered
+  when: _edpm_accel_retirement_registry.stat.exists
+
+- name: Check existing injectors against the desired vendor set
+  become: true
+  vars:
+    previous: >-
+      {{ (_edpm_accel_retirement_registered.content | default('') | b64decode | from_yaml)
+         | default({'services': {}}, true) }}
+    request:
+      supply: "{{ _edpm_accel_drivers_supply }}"
+      vendors: "{{ _edpm_accel_drivers_enabled_vendors }}"
+      services: "{{ previous.services }}"
+      quadlet_dir: "{{ edpm_container_standalone_quadlet_dir | default('/etc/containers/systemd') }}"
+      staging_dir: "{{ edpm_container_standalone_quadlet_staging_dir | default('/var/lib/edpm-config/quadlet-rendered') }}"
+  ansible.builtin.script:
+    cmd: "retirement.py --action check-services --request-json {{ request | to_json | quote }}"
+    executable: /usr/bin/python3
+  register: _edpm_accel_drivers_service_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require retirement only for removed vendors or changed supply ownership
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_drivers_service_check.rc == 0
+    fail_msg: "{{ _edpm_accel_drivers_service_check.stdout }}"
+
+- name: Check persisted retirement evidence before any driver deployment
+  become: true
+  ansible.builtin.script:
+    cmd: >-
+      retirement.py --action check
+      --request-json {{ {'vendors': _edpm_accel_drivers_enabled_vendors} | to_json | quote }}
+    executable: /usr/bin/python3
+  register: _edpm_accel_retirement_gate
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Require a completed maintenance boundary before replacement
+  ansible.builtin.assert:
+    that:
+      - _edpm_accel_retirement_gate.rc == 0
+    fail_msg: "{{ _edpm_accel_retirement_gate.stdout | default('Cannot verify prior injector retirement') }}"

@@ -29,6 +29,9 @@ edpm_cleanup_remove_config_dirs: true
 # Remove containers with managed_by=edpm_ansible label that are not tracked in state file
 edpm_cleanup_orphaned_containers: false
 
+# Remove accelerators from the list of injectors
+edpm_cleanup_accel_injectors: []
+
 # Deprecated compatibility variable. Excluded containers are no longer honored.
 edpm_cleanup_excluded_containers: []
 

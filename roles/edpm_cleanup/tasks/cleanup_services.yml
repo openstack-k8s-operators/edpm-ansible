@@ -37,6 +37,9 @@
         combine({'services': {}}, recursive=True)
       }}
 
+- name: Retire accelerator injectors through their explicit maintenance path
+  ansible.builtin.include_tasks: cleanup_accelerators.yml
+
 - name: Determine services to clean up
   ansible.builtin.set_fact:
     _edpm_services_to_cleanup: >-
@@ -59,6 +62,10 @@
   when:
     - _edpm_services_to_cleanup | length > 0
   block:
+    - name: Reset the filtered service registry
+      ansible.builtin.set_fact:
+        _edpm_cleanup_services_filtered: {}
+
     - name: Add services to filtered dict (exclude services to remove)
       ansible.builtin.set_fact:
         _edpm_cleanup_services_filtered: >-
@@ -117,6 +124,22 @@
             _edpm_all_managed_containers |
             difference(_edpm_tracked_containers)
           }}
+
+    - name: Check accelerator policy ownership before orphan removal
+      become: true
+      ansible.builtin.stat:
+        path: "/var/lib/openstack/accel-drivers/{{ item }}-policy.json"
+      loop: "{{ _edpm_orphaned_containers }}"
+      register: _edpm_cleanup_orphan_accel_policies
+
+    - name: Preserve unregistered accelerator injectors for explicit retirement
+      ansible.builtin.assert:
+        that:
+          - not item.stat.exists
+        fail_msg: >-
+          An orphaned container has accelerator policy evidence. Recover its owned
+          registry identity and apply an accelerator retirement procedure.
+      loop: "{{ _edpm_cleanup_orphan_accel_policies.results | default([]) }}"
 
     - name: Remove orphaned containers
       ansible.builtin.include_role:

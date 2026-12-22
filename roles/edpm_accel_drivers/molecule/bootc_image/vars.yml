@@ -1,0 +1,18 @@
+---
+accel_test_root: /var/tmp/edpm-accel-image-molecule
+accel_test_kernel_release: 6.12.0-edpm-image-molecule
+accel_image_module: "/usr/lib/modules/{{ accel_test_kernel_release }}/extra/nvidia.ko"
+accel_image_config:
+  driver_supply: image
+  vendors:
+    nvidia_gpu:
+      enabled: true
+      expected_driver_version: '1.0'
+  bootc:
+    report_path: "{{ accel_test_root }}/report.json"
+accel_image_environment:
+  PATH: "{{ accel_test_root }}/bin:{{ lookup('env', 'PATH') }}"
+  PYTHONPATH: "{{ accel_test_root }}/python"
+  EDPM_ACCEL_TEST_ROOT: "{{ accel_test_root }}"
+  EDPM_ACCEL_TEST_KERNEL: "{{ accel_test_kernel_release }}"
+edpm_container_state_file: "{{ accel_test_root }}/deployed_services.yaml"

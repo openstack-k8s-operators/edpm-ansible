@@ -1,0 +1,10 @@
+---
+- name: Require idle GPUs before changing accelerator services
+  ansible.builtin.fail:
+    msg: >-
+      {{ _edpm_accel_drivers_gpu_workload_target }} has GPU workloads in use
+      (PIDs: {{ _edpm_accel_drivers_gpu_workload_pids }}).
+      Keep the target NodeSet in maintenance with Nova scheduling disabled
+      and new instance/GPU operations blocked. Drain these workloads
+      (all workloads if reboot is required), then retry.
+  when: _edpm_accel_drivers_gpu_workload_pids | trim | length > 0
