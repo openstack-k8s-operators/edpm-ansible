@@ -107,7 +107,12 @@ argument_specs:
         default: false
       edpm_network_config_template:
         type: str
-        description: "Which settings template should be rendered."
+        description: >
+          Nmstate desired-state YAML. With edpm_network_config_tool=nmstate, ethernet
+          interfaces that set ethernet.sr-iov.total-vfs (or a vfs list) get a derived
+          phase-1 apply (PF + total-vfs only, wait for sriov_numvfs), then this full
+          document is applied as phase 2. For os-net-config, the os-net-config network
+          config template.
         default: ""
       edpm_network_config_nmstate_device_map_file:
         type: str
@@ -116,6 +121,23 @@ argument_specs:
           (PCI ethernet NIC, SR-IOV VF, etc.), its current name, PCI address, MAC
           address, and bound kernel driver. Refreshed after a successful apply (nmstate tool path only).
         default: /var/lib/edpm-config/nmstate_device_map.yaml
+      edpm_network_config_nmstate_sriov_vf_wait:
+        type: bool
+        description: >
+          Operator-tunable. After derived phase 1, wait until sysfs sriov_numvfs
+          matches total-vfs from ethernet.sr-iov in edpm_network_config_template.
+        default: true
+      edpm_network_config_nmstate_sriov_vf_wait_timeout:
+        type: int
+        description: >
+          Operator-tunable. Seconds to wait for SR-IOV VFs after phase 1 (must be >= 0).
+        default: 60
+      edpm_network_config_nmstate_sriov_vf_wait_delay:
+        type: int
+        description: >
+          Operator-tunable. Seconds between sriov_numvfs polls (must be >= 1).
+          retries = timeout / delay.
+        default: 2
       edpm_bond_interface_ovs_options:
         type: str
         description: "Binding options to be rendered in a template"
