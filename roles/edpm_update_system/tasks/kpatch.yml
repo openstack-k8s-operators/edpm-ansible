@@ -31,3 +31,5 @@
     _exclude_packages_kpatch:
       - kernel
       - kernel-core
+      - kernel-modules
+      - kernel-modules-core
