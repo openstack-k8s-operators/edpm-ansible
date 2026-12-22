@@ -1,0 +1,20 @@
+# Managed by edpm-ansible/edpm_nftables
+#
+# Stopping or reloading nftables.service flushes the whole ruleset, including
+# the port-forwarding rules netavark creates for containers using --publish.
+# PartOf/ReloadPropagatedFrom re-run this unit whenever that happens.
+[Unit]
+Description=Restore podman container firewall rules after nftables (re)load
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+ConditionPathExists=/usr/bin/podman
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/podman network reload --all
+ExecReload=/usr/bin/podman network reload --all
+
+[Install]
+WantedBy=nftables.service

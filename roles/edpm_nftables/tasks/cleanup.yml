@@ -35,3 +35,20 @@
       ansible.builtin.file:
         path: "{{ edpm_nftables_src }}"
         state: absent
+
+    - name: Disable podman network reload unit
+      ansible.builtin.systemd:
+        name: edpm-podman-network-reload.service
+        enabled: false
+      failed_when: false
+
+    - name: Remove podman network reload unit
+      ansible.builtin.file:
+        path: /etc/systemd/system/edpm-podman-network-reload.service
+        state: absent
+      register: podman_reload_unit
+
+    - name: Reload systemd after removing podman network reload unit
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: podman_reload_unit.changed  # noqa: no-handler
