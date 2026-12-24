@@ -61,6 +61,11 @@
   register: deployed_hc
   become: true
 
+- name: Gather the containers deployed on the host
+  containers.podman.podman_container_info:
+  register: edpm_telemetry_deployed_containers
+  become: true
+
 - name: Correct health check scripts ownership based on container user IDs
   ansible.builtin.include_tasks:
     file: chown_healthcheck.yml
