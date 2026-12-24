@@ -1,8 +1,19 @@
 ---
 
+# A health check directory is not always named after the container that runs
+# the check (e.g. the neutron_sriov health check is mounted into the
+# neutron_sriov_agent container). Resolve the container from the one that
+# mounts the directory and fall back to the directory name.
 - name: "Resolve container name"
   ansible.builtin.set_fact:
-    container: "{{ hc_script.path | basename }}"
+    container: >-
+      {%- set ns = namespace(name=hc_script.path | basename) -%}
+      {%- for c in (edpm_telemetry_deployed_containers.containers | default([])) -%}
+      {%-   if hc_script.path in (c.Mounts | default([]) | map(attribute='Source') | list) -%}
+      {%-     set ns.name = c.Name -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ ns.name }}
 
 - name: "Wait until container is up and running"
   containers.podman.podman_container_info:
